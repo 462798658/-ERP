@@ -2,26 +2,35 @@
 -- 中小微连锁零售 SaaS 收银后台系统 —— 核心业务表结构（Phase 1）
 -- 数据库：MySQL 8.0.30+
 -- 字符集：utf8mb4 / utf8mb4_0900_ai_ci
--- 版本：V1.0
+-- 版本：V1.1（已确认：独立 Schema、允许负库存、促销叠加、本期含批发与 O2O）
+-- -----------------------------------------------------------------------------
+-- 部署形态：独立 Schema（每租户一库）
+--   平台库 retail_platform         ：sys_tenant、sys_permission（平台级元数据）
+--   租户库模板 retail_tenant_template：其余 51 张业务表；开通租户时克隆为 tenant_{tenantNo}
+--   所有业务表仍保留 tenant_id，作为 Schema 路由错误时的第二道防线。
 -- -----------------------------------------------------------------------------
 -- 设计约定
 -- 1. 主键：统一使用 BIGINT UNSIGNED，业务写入时由雪花算法生成（DDL 保留自增便于造数）。
--- 2. 多租户：除平台级表 sys_tenant、sys_permission 外，所有业务表必须包含
---    tenant_id，且作为联合索引首列；唯一键必须包含 tenant_id。
+-- 2. 多租户：平台表放平台库；业务表放租户库且必须包含 tenant_id，作为联合索引首列；
+--    唯一键必须包含 tenant_id。
 -- 3. 门店：store_id = 0 表示总部/总部仓；此类外键不做物理约束，按逻辑外键处理。
 -- 4. 金额：DECIMAL(14,2)；单价/成本：DECIMAL(12,4)；数量：DECIMAL(14,3)；
 --    比率/折扣：DECIMAL(5,2)（如 88.00 表示 88 折）。
--- 5. 外键策略：核心主数据使用物理外键（同库内）；订单、流水、日志等高频表
---    仅建索引并使用逻辑外键，避免写入放大、分库分表受阻。逻辑外键在字段注释中标注。
+-- 5. 外键策略：仅在同一 Schema 内、核心主数据之间建物理外键；跨 Schema（如租户库→
+--    平台库 sys_tenant/sys_permission）一律使用逻辑外键，避免独立实例部署失败。
 -- 6. 逻辑删除：deleted = 0 未删除 / 1 已删除；业务查询必须带 deleted = 0。
 -- 7. 所有表均含 created_by / created_at / updated_by / updated_at / version。
 -- =============================================================================
 
-CREATE DATABASE IF NOT EXISTS `retail_saas`
+CREATE DATABASE IF NOT EXISTS `retail_platform`
   DEFAULT CHARACTER SET utf8mb4
   COLLATE utf8mb4_0900_ai_ci;
 
-USE `retail_saas`;
+CREATE DATABASE IF NOT EXISTS `retail_tenant_template`
+  DEFAULT CHARACTER SET utf8mb4
+  COLLATE utf8mb4_0900_ai_ci;
+
+USE `retail_platform`;
 
 SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
@@ -42,8 +51,8 @@ CREATE TABLE `sys_tenant` (
   `contact_phone` VARCHAR(20) NOT NULL DEFAULT '' COMMENT '联系人手机号',
   `industry` VARCHAR(50) NOT NULL DEFAULT '' COMMENT '所属行业：便利店/超市/专卖店等',
   `package_code` VARCHAR(32) NOT NULL DEFAULT 'BASIC' COMMENT '套餐编码：BASIC/PRO/FLAGSHIP',
-  `isolation_mode` TINYINT NOT NULL DEFAULT 1 COMMENT '隔离模式：1-共享库共享表 2-独立Schema 3-独立实例',
-  `schema_name` VARCHAR(64) NOT NULL DEFAULT '' COMMENT '独立Schema名称（isolation_mode=2时使用）',
+  `isolation_mode` TINYINT NOT NULL DEFAULT 2 COMMENT '隔离模式：1-共享库共享表(仅体验) 2-独立Schema(默认) 3-独立实例',
+  `schema_name` VARCHAR(64) NOT NULL DEFAULT '' COMMENT '租户独立Schema名称，如tenant_10086（默认策略，开通时必填）',
   `max_store_count` INT NOT NULL DEFAULT 10 COMMENT '授权门店数上限',
   `max_user_count` INT NOT NULL DEFAULT 50 COMMENT '授权账号数上限',
   `status` TINYINT NOT NULL DEFAULT 1 COMMENT '租户状态：0-待开通 1-正常 2-宽限期只读 3-停用 4-已归档',
@@ -59,6 +68,11 @@ CREATE TABLE `sys_tenant` (
   UNIQUE KEY `uk_tenant_no` (`tenant_no`),
   KEY `idx_tenant_status` (`status`, `expire_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='租户表（平台级）';
+
+-- =============================================================================
+-- 以下为租户库模板 retail_tenant_template（开通时克隆至 tenant_{tenantNo}）
+-- =============================================================================
+USE `retail_tenant_template`;
 
 -- -----------------------------------------------------------------------------
 -- 2. sys_store_area 门店区域表
@@ -81,8 +95,7 @@ CREATE TABLE `sys_store_area` (
   `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_tenant_area_code` (`tenant_id`, `area_code`),
-  KEY `idx_tenant_parent` (`tenant_id`, `parent_id`),
-  CONSTRAINT `fk_area_tenant` FOREIGN KEY (`tenant_id`) REFERENCES `sys_tenant` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+  KEY `idx_tenant_parent` (`tenant_id`, `parent_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='门店区域表';
 
 -- -----------------------------------------------------------------------------
@@ -105,6 +118,7 @@ CREATE TABLE `sys_store` (
   `business_hours` VARCHAR(100) NOT NULL DEFAULT '00:00-24:00' COMMENT '营业时间，如08:00-22:00',
   `open_date` DATE DEFAULT NULL COMMENT '开业日期',
   `price_template_id` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '价格模板ID（预留）',
+  `allow_negative_stock` TINYINT NOT NULL DEFAULT 1 COMMENT '是否允许负库存销售：1-允许（默认）0-禁止',
   `status` TINYINT NOT NULL DEFAULT 1 COMMENT '门店状态：1-营业中 2-筹备中 3-暂停营业 4-已关闭',
   `remark` VARCHAR(500) NOT NULL DEFAULT '' COMMENT '备注',
   `created_by` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '创建人ID',
@@ -115,8 +129,7 @@ CREATE TABLE `sys_store` (
   `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_tenant_store_no` (`tenant_id`, `store_no`),
-  KEY `idx_tenant_area_status` (`tenant_id`, `area_id`, `status`),
-  CONSTRAINT `fk_store_tenant` FOREIGN KEY (`tenant_id`) REFERENCES `sys_tenant` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+  KEY `idx_tenant_area_status` (`tenant_id`, `area_id`, `status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='门店表';
 
 -- -----------------------------------------------------------------------------
@@ -150,8 +163,7 @@ CREATE TABLE `sys_user` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_tenant_username` (`tenant_id`, `username`),
   UNIQUE KEY `uk_tenant_user_no` (`tenant_id`, `user_no`),
-  KEY `idx_tenant_store_status` (`tenant_id`, `store_id`, `status`),
-  CONSTRAINT `fk_user_tenant` FOREIGN KEY (`tenant_id`) REFERENCES `sys_tenant` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+  KEY `idx_tenant_store_status` (`tenant_id`, `store_id`, `status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='操作员表';
 
 -- -----------------------------------------------------------------------------
@@ -177,9 +189,13 @@ CREATE TABLE `sys_role` (
   `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_tenant_role_code` (`tenant_id`, `role_code`),
-  KEY `idx_tenant_status` (`tenant_id`, `status`),
-  CONSTRAINT `fk_role_tenant` FOREIGN KEY (`tenant_id`) REFERENCES `sys_tenant` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+  KEY `idx_tenant_status` (`tenant_id`, `status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='角色表';
+
+-- =============================================================================
+-- 平台库：全局权限元数据
+-- =============================================================================
+USE `retail_platform`;
 
 -- -----------------------------------------------------------------------------
 -- 6. sys_permission 权限/菜单表（平台级，全局元数据，不含 tenant_id）
@@ -209,6 +225,8 @@ CREATE TABLE `sys_permission` (
   KEY `idx_parent_sort` (`parent_id`, `sort_no`),
   KEY `idx_client_type` (`client_type`, `perm_type`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='权限菜单表（平台级）';
+
+USE `retail_tenant_template`;
 
 -- -----------------------------------------------------------------------------
 -- 7. sys_user_role 用户角色关联表
@@ -250,8 +268,7 @@ CREATE TABLE `sys_role_permission` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_tenant_role_perm` (`tenant_id`, `role_id`, `permission_id`),
   KEY `idx_tenant_perm` (`tenant_id`, `permission_id`),
-  CONSTRAINT `fk_rp_role` FOREIGN KEY (`role_id`) REFERENCES `sys_role` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
-  CONSTRAINT `fk_rp_perm` FOREIGN KEY (`permission_id`) REFERENCES `sys_permission` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+  CONSTRAINT `fk_rp_role` FOREIGN KEY (`role_id`) REFERENCES `sys_role` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='角色权限关联表';
 
 -- -----------------------------------------------------------------------------
@@ -556,11 +573,12 @@ CREATE TABLE `pms_promotion` (
   `promo_no` VARCHAR(32) NOT NULL COMMENT '促销编号，租户内唯一',
   `promo_name` VARCHAR(100) NOT NULL COMMENT '促销名称',
   `promo_type` TINYINT NOT NULL COMMENT '促销类型：1-折扣 2-特价 3-满减 4-买赠 5-第二件半价',
+  `biz_type` TINYINT NOT NULL DEFAULT 1 COMMENT '业务类型：1-零售 2-批发（两类促销互不串用）',
   `apply_scope` TINYINT NOT NULL DEFAULT 1 COMMENT '适用范围：1-全部门店 2-指定门店',
   `start_at` DATETIME NOT NULL COMMENT '开始时间',
   `end_at` DATETIME NOT NULL COMMENT '结束时间',
   `priority` INT NOT NULL DEFAULT 0 COMMENT '优先级，数值越大越优先',
-  `stackable` TINYINT NOT NULL DEFAULT 0 COMMENT '是否可与会员折扣叠加：1-是 0-否',
+  `stackable` TINYINT NOT NULL DEFAULT 1 COMMENT '是否可与会员折扣叠加：1-是（本期默认）0-否',
   `status` TINYINT NOT NULL DEFAULT 0 COMMENT '状态：0-草稿 1-待审核 2-进行中 3-已结束 4-已停用',
   `audit_by` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '审核人ID',
   `audit_at` DATETIME DEFAULT NULL COMMENT '审核时间',
@@ -573,7 +591,7 @@ CREATE TABLE `pms_promotion` (
   `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_tenant_promo_no` (`tenant_id`, `promo_no`),
-  KEY `idx_tenant_status_time` (`tenant_id`, `status`, `start_at`, `end_at`),
+  KEY `idx_tenant_biz_status_time` (`tenant_id`, `biz_type`, `status`, `start_at`, `end_at`),
   KEY `idx_tenant_scope` (`tenant_id`, `apply_scope`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='促销计划表';
 
@@ -1007,8 +1025,8 @@ CREATE TABLE `om_order` (
   `shift_id` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '交班记录ID，关联om_shift.id（逻辑外键）',
   `cashier_id` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '收银员ID，关联sys_user.id（逻辑外键）',
   `member_id` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '会员ID，0表示非会员（逻辑外键）',
-  `order_type` TINYINT NOT NULL DEFAULT 1 COMMENT '订单类型：1-零售 2-退货 3-换货 4-批发',
-  `source` TINYINT NOT NULL DEFAULT 1 COMMENT '订单来源：1-POS 2-小程序 3-O2O外卖 4-自助机 5-批发',
+  `order_type` TINYINT NOT NULL DEFAULT 1 COMMENT '订单类型：1-零售 2-退货 3-换货（批发订单独立存 biz_wholesale_order）',
+  `source` TINYINT NOT NULL DEFAULT 1 COMMENT '订单来源：1-POS 2-小程序 3-O2O外卖 4-自助机 5-团购核销',
   `order_status` TINYINT NOT NULL DEFAULT 1 COMMENT '订单状态：1-待支付 2-已完成 3-已退款 4-部分退款 5-已取消 6-挂单',
   `pay_status` TINYINT NOT NULL DEFAULT 0 COMMENT '支付状态：0-未支付 1-部分支付 2-已支付 3-已退款',
   `biz_date` DATE NOT NULL COMMENT '业务日期（按门店营业日）',
@@ -1080,7 +1098,7 @@ CREATE TABLE `om_payment` (
   `pay_no` VARCHAR(40) NOT NULL COMMENT '支付流水号，租户内唯一',
   `order_id` BIGINT UNSIGNED NOT NULL COMMENT '订单ID，关联om_order.id',
   `store_id` BIGINT UNSIGNED NOT NULL COMMENT '门店ID',
-  `pay_method` TINYINT NOT NULL COMMENT '支付方式：1-现金 2-微信 3-支付宝 4-银行卡 5-储值卡 6-积分 7-团购券 8-数字人民币',
+  `pay_method` TINYINT NOT NULL COMMENT '支付方式：1-现金 2-微信 3-支付宝 4-银行卡 5-储值卡 6-积分 7-团购券 8-数字人民币 9-O2O平台结算',
   `pay_channel` VARCHAR(32) NOT NULL DEFAULT '' COMMENT '支付渠道编码',
   `amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00 COMMENT '支付金额',
   `currency` VARCHAR(8) NOT NULL DEFAULT 'CNY' COMMENT '币种',
@@ -1368,17 +1386,263 @@ CREATE TABLE `fin_store_deposit` (
   CONSTRAINT `fk_deposit_account` FOREIGN KEY (`account_id`) REFERENCES `fin_account` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='门店交款单表';
 
+-- =============================================================================
+-- 七、批发管理（本期实现）
+-- =============================================================================
+
+-- -----------------------------------------------------------------------------
+-- 46. biz_customer 批发客户档案表
+-- -----------------------------------------------------------------------------
+DROP TABLE IF EXISTS `biz_customer`;
+CREATE TABLE `biz_customer` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键ID（客户ID）',
+  `tenant_id` BIGINT UNSIGNED NOT NULL COMMENT '租户ID（多租户隔离键）',
+  `customer_no` VARCHAR(32) NOT NULL COMMENT '客户编码，租户内唯一',
+  `customer_name` VARCHAR(100) NOT NULL COMMENT '客户名称',
+  `customer_type` TINYINT NOT NULL DEFAULT 1 COMMENT '客户类型：1-经销商 2-团购客户 3-企业客户',
+  `customer_level` TINYINT NOT NULL DEFAULT 1 COMMENT '客户等级：1-普通 2-银牌 3-金牌',
+  `contact_name` VARCHAR(50) NOT NULL DEFAULT '' COMMENT '联系人',
+  `contact_phone` VARCHAR(20) NOT NULL DEFAULT '' COMMENT '联系电话',
+  `address` VARCHAR(255) NOT NULL DEFAULT '' COMMENT '地址',
+  `settle_type` TINYINT NOT NULL DEFAULT 1 COMMENT '结算方式：1-现结 2-账期 3-月结',
+  `credit_limit` DECIMAL(14,2) NOT NULL DEFAULT 0.00 COMMENT '信用额度',
+  `credit_days` INT NOT NULL DEFAULT 0 COMMENT '账期天数',
+  `status` TINYINT NOT NULL DEFAULT 1 COMMENT '状态：1-合作中 0-已停用',
+  `remark` VARCHAR(500) NOT NULL DEFAULT '' COMMENT '备注',
+  `created_by` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '创建人ID',
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `updated_by` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '更新人ID',
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  `deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除：0-未删除 1-已删除',
+  `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_tenant_customer_no` (`tenant_id`, `customer_no`),
+  KEY `idx_tenant_name` (`tenant_id`, `customer_name`),
+  KEY `idx_tenant_status` (`tenant_id`, `status`, `customer_level`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='批发客户档案表';
+
+-- -----------------------------------------------------------------------------
+-- 47. biz_customer_price 批发客户价格体系表
+-- -----------------------------------------------------------------------------
+DROP TABLE IF EXISTS `biz_customer_price`;
+CREATE TABLE `biz_customer_price` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `tenant_id` BIGINT UNSIGNED NOT NULL COMMENT '租户ID（多租户隔离键）',
+  `customer_id` BIGINT UNSIGNED NOT NULL COMMENT '客户ID，关联biz_customer.id',
+  `sku_id` BIGINT UNSIGNED NOT NULL COMMENT 'SKU ID，关联pms_product_sku.id',
+  `wholesale_price` DECIMAL(12,2) NOT NULL DEFAULT 0.00 COMMENT '客户批发价',
+  `discount_rate` DECIMAL(5,2) NOT NULL DEFAULT 100.00 COMMENT '客户折扣率（100=无折扣）',
+  `min_qty` DECIMAL(14,3) NOT NULL DEFAULT 1.000 COMMENT '起订数量',
+  `effective_from` DATETIME DEFAULT NULL COMMENT '生效开始时间',
+  `effective_to` DATETIME DEFAULT NULL COMMENT '生效结束时间，NULL表示长期',
+  `status` TINYINT NOT NULL DEFAULT 1 COMMENT '状态：1-生效 0-失效',
+  `created_by` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '创建人ID',
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `updated_by` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '更新人ID',
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  `deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除：0-未删除 1-已删除',
+  `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_tenant_customer_sku` (`tenant_id`, `customer_id`, `sku_id`),
+  KEY `idx_tenant_sku` (`tenant_id`, `sku_id`),
+  CONSTRAINT `fk_bcp_customer` FOREIGN KEY (`customer_id`) REFERENCES `biz_customer` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT `fk_bcp_sku` FOREIGN KEY (`sku_id`) REFERENCES `pms_product_sku` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='批发客户价格体系表';
+
+-- -----------------------------------------------------------------------------
+-- 48. biz_wholesale_order 批发订单主表（订货/销售/退货共用）
+-- -----------------------------------------------------------------------------
+DROP TABLE IF EXISTS `biz_wholesale_order`;
+CREATE TABLE `biz_wholesale_order` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `tenant_id` BIGINT UNSIGNED NOT NULL COMMENT '租户ID（多租户隔离键）',
+  `order_no` VARCHAR(40) NOT NULL COMMENT '批发订单号，租户内唯一',
+  `customer_id` BIGINT UNSIGNED NOT NULL COMMENT '客户ID，关联biz_customer.id',
+  `store_id` BIGINT UNSIGNED DEFAULT NULL COMMENT '发货门店ID，NULL表示总部仓',
+  `order_type` TINYINT NOT NULL DEFAULT 1 COMMENT '单据类型：1-订货 2-销售 3-退货',
+  `status` TINYINT NOT NULL DEFAULT 1 COMMENT '状态：1-待审核 2-已审核 3-部分出库 4-已完成 5-已取消 6-已驳回',
+  `biz_date` DATE NOT NULL COMMENT '业务日期',
+  `total_qty` DECIMAL(14,3) NOT NULL DEFAULT 0.000 COMMENT '商品总数量',
+  `total_amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00 COMMENT '商品原价合计',
+  `discount_amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00 COMMENT '优惠合计',
+  `receivable_amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00 COMMENT '应收金额',
+  `paid_amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00 COMMENT '已收金额',
+  `credit_flag` TINYINT NOT NULL DEFAULT 0 COMMENT '是否占用信用额度：1-是 0-否',
+  `expected_date` DATE DEFAULT NULL COMMENT '预计发货/到货日期',
+  `audit_by` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '审核人ID',
+  `audit_at` DATETIME DEFAULT NULL COMMENT '审核时间',
+  `outbound_by` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '出库人ID',
+  `outbound_at` DATETIME DEFAULT NULL COMMENT '出库时间',
+  `remark` VARCHAR(500) NOT NULL DEFAULT '' COMMENT '备注',
+  `created_by` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '创建人ID',
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `updated_by` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '更新人ID',
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  `deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除：0-未删除 1-已删除',
+  `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_tenant_wholesale_no` (`tenant_id`, `order_no`),
+  KEY `idx_tenant_customer_status` (`tenant_id`, `customer_id`, `status`),
+  KEY `idx_tenant_store_date` (`tenant_id`, `store_id`, `biz_date`),
+  CONSTRAINT `fk_bwo_customer` FOREIGN KEY (`customer_id`) REFERENCES `biz_customer` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT `fk_bwo_store` FOREIGN KEY (`store_id`) REFERENCES `sys_store` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='批发订单主表';
+
+-- -----------------------------------------------------------------------------
+-- 49. biz_wholesale_order_item 批发订单明细表
+-- -----------------------------------------------------------------------------
+DROP TABLE IF EXISTS `biz_wholesale_order_item`;
+CREATE TABLE `biz_wholesale_order_item` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `tenant_id` BIGINT UNSIGNED NOT NULL COMMENT '租户ID（多租户隔离键）',
+  `order_id` BIGINT UNSIGNED NOT NULL COMMENT '批发订单ID，关联biz_wholesale_order.id',
+  `sku_id` BIGINT UNSIGNED NOT NULL COMMENT 'SKU ID，关联pms_product_sku.id',
+  `qty` DECIMAL(14,3) NOT NULL DEFAULT 0.000 COMMENT '数量（退货为负数）',
+  `unit_price` DECIMAL(12,2) NOT NULL DEFAULT 0.00 COMMENT '成交单价',
+  `discount_amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00 COMMENT '行优惠金额',
+  `amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00 COMMENT '行金额',
+  `cost_price` DECIMAL(12,4) NOT NULL DEFAULT 0.0000 COMMENT '成本单价快照',
+  `gross_profit` DECIMAL(14,2) NOT NULL DEFAULT 0.00 COMMENT '行毛利额',
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  PRIMARY KEY (`id`),
+  KEY `idx_tenant_order` (`tenant_id`, `order_id`),
+  KEY `idx_tenant_sku_time` (`tenant_id`, `sku_id`, `created_at`),
+  CONSTRAINT `fk_bwoi_order` FOREIGN KEY (`order_id`) REFERENCES `biz_wholesale_order` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT `fk_bwoi_sku` FOREIGN KEY (`sku_id`) REFERENCES `pms_product_sku` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='批发订单明细表';
+
+-- =============================================================================
+-- 八、O2O 外卖（本期实现）
+-- =============================================================================
+
+-- -----------------------------------------------------------------------------
+-- 50. o2o_platform 外卖平台配置表
+-- -----------------------------------------------------------------------------
+DROP TABLE IF EXISTS `o2o_platform`;
+CREATE TABLE `o2o_platform` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `tenant_id` BIGINT UNSIGNED NOT NULL COMMENT '租户ID（多租户隔离键）',
+  `platform_code` VARCHAR(32) NOT NULL COMMENT '平台编码：MEITUAN/ELEME/DOUYIN',
+  `platform_name` VARCHAR(64) NOT NULL COMMENT '平台名称',
+  `app_key` VARCHAR(128) NOT NULL DEFAULT '' COMMENT '平台AppKey',
+  `app_secret_enc` VARCHAR(255) NOT NULL DEFAULT '' COMMENT '平台密钥（加密存储）',
+  `callback_url` VARCHAR(255) NOT NULL DEFAULT '' COMMENT '回调地址',
+  `commission_rate` DECIMAL(5,2) NOT NULL DEFAULT 0.00 COMMENT '平台抽佣比例（%）',
+  `settle_cycle` TINYINT NOT NULL DEFAULT 1 COMMENT '结算周期：1-日结 2-周结 3-月结',
+  `status` TINYINT NOT NULL DEFAULT 1 COMMENT '状态：1-启用 0-停用',
+  `remark` VARCHAR(500) NOT NULL DEFAULT '' COMMENT '备注',
+  `created_by` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '创建人ID',
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `updated_by` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '更新人ID',
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  `deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除：0-未删除 1-已删除',
+  `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_tenant_platform` (`tenant_id`, `platform_code`),
+  KEY `idx_tenant_status` (`tenant_id`, `status`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='外卖平台配置表';
+
+-- -----------------------------------------------------------------------------
+-- 51. o2o_store_mapping 门店与平台门店映射表
+-- -----------------------------------------------------------------------------
+DROP TABLE IF EXISTS `o2o_store_mapping`;
+CREATE TABLE `o2o_store_mapping` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `tenant_id` BIGINT UNSIGNED NOT NULL COMMENT '租户ID（多租户隔离键）',
+  `platform_id` BIGINT UNSIGNED NOT NULL COMMENT '平台ID，关联o2o_platform.id',
+  `store_id` BIGINT UNSIGNED NOT NULL COMMENT '本系统门店ID，关联sys_store.id',
+  `platform_store_id` VARCHAR(64) NOT NULL COMMENT '平台侧门店ID',
+  `platform_store_name` VARCHAR(100) NOT NULL DEFAULT '' COMMENT '平台侧门店名称',
+  `status` TINYINT NOT NULL DEFAULT 1 COMMENT '状态：1-已绑定 0-已解绑',
+  `created_by` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '创建人ID',
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `updated_by` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '更新人ID',
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  `deleted` TINYINT NOT NULL DEFAULT 0 COMMENT '逻辑删除：0-未删除 1-已删除',
+  `version` INT NOT NULL DEFAULT 0 COMMENT '乐观锁版本号',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_tenant_platform_store` (`tenant_id`, `platform_id`, `store_id`),
+  UNIQUE KEY `uk_tenant_platform_out_store` (`tenant_id`, `platform_id`, `platform_store_id`),
+  KEY `idx_tenant_store` (`tenant_id`, `store_id`),
+  CONSTRAINT `fk_osp_platform` FOREIGN KEY (`platform_id`) REFERENCES `o2o_platform` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT `fk_osp_store` FOREIGN KEY (`store_id`) REFERENCES `sys_store` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='门店与平台门店映射表';
+
+-- -----------------------------------------------------------------------------
+-- 52. o2o_order 外卖订单映射表
+-- -----------------------------------------------------------------------------
+DROP TABLE IF EXISTS `o2o_order`;
+CREATE TABLE `o2o_order` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `tenant_id` BIGINT UNSIGNED NOT NULL COMMENT '租户ID（多租户隔离键）',
+  `platform_id` BIGINT UNSIGNED NOT NULL COMMENT '平台ID，关联o2o_platform.id',
+  `store_id` BIGINT UNSIGNED NOT NULL COMMENT '发生门店ID，关联sys_store.id',
+  `platform_order_no` VARCHAR(64) NOT NULL COMMENT '平台订单号',
+  `om_order_id` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '本系统订单ID，关联om_order.id（逻辑外键）',
+  `platform_status` VARCHAR(32) NOT NULL DEFAULT '' COMMENT '平台原始状态',
+  `internal_status` TINYINT NOT NULL DEFAULT 1 COMMENT '内部状态：1-待接单 2-已接单 3-配送中 4-已完成 5-已取消 6-退款',
+  `total_amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00 COMMENT '商品金额',
+  `delivery_fee` DECIMAL(14,2) NOT NULL DEFAULT 0.00 COMMENT '配送费',
+  `platform_subsidy` DECIMAL(14,2) NOT NULL DEFAULT 0.00 COMMENT '平台补贴',
+  `commission_amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00 COMMENT '平台抽佣',
+  `settle_amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00 COMMENT '预计结算金额',
+  `reconcile_status` TINYINT NOT NULL DEFAULT 0 COMMENT '对账状态：0-未对账 1-已对账 2-有差异',
+  `accepted_at` DATETIME DEFAULT NULL COMMENT '接单时间',
+  `completed_at` DATETIME DEFAULT NULL COMMENT '完成时间',
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_tenant_platform_order` (`tenant_id`, `platform_id`, `platform_order_no`),
+  KEY `idx_tenant_om_order` (`tenant_id`, `om_order_id`),
+  KEY `idx_tenant_store_time` (`tenant_id`, `store_id`, `created_at`),
+  KEY `idx_tenant_reconcile` (`tenant_id`, `reconcile_status`, `created_at`),
+  CONSTRAINT `fk_oo_platform` FOREIGN KEY (`platform_id`) REFERENCES `o2o_platform` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT `fk_oo_store` FOREIGN KEY (`store_id`) REFERENCES `sys_store` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='外卖订单映射表';
+
+-- -----------------------------------------------------------------------------
+-- 53. o2o_reconciliation O2O/团购对账表
+-- -----------------------------------------------------------------------------
+DROP TABLE IF EXISTS `o2o_reconciliation`;
+CREATE TABLE `o2o_reconciliation` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+  `tenant_id` BIGINT UNSIGNED NOT NULL COMMENT '租户ID（多租户隔离键）',
+  `platform_id` BIGINT UNSIGNED NOT NULL COMMENT '平台ID，关联o2o_platform.id',
+  `store_id` BIGINT UNSIGNED NOT NULL COMMENT '门店ID，关联sys_store.id',
+  `bill_date` DATE NOT NULL COMMENT '账单日期',
+  `order_count` INT NOT NULL DEFAULT 0 COMMENT '账单订单数',
+  `platform_amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00 COMMENT '平台账单金额',
+  `system_amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00 COMMENT '系统订单金额',
+  `commission_amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00 COMMENT '平台抽佣金额',
+  `diff_amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00 COMMENT '差异金额（平台-系统）',
+  `status` TINYINT NOT NULL DEFAULT 1 COMMENT '状态：1-待对账 2-已对账 3-差异处理中 4-已完成',
+  `reconcile_by` BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '对账人ID',
+  `reconcile_at` DATETIME DEFAULT NULL COMMENT '对账时间',
+  `remark` VARCHAR(500) NOT NULL DEFAULT '' COMMENT '备注',
+  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_tenant_platform_store_date` (`tenant_id`, `platform_id`, `store_id`, `bill_date`),
+  KEY `idx_tenant_date_status` (`tenant_id`, `bill_date`, `status`),
+  CONSTRAINT `fk_orec_platform` FOREIGN KEY (`platform_id`) REFERENCES `o2o_platform` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT `fk_orec_store` FOREIGN KEY (`store_id`) REFERENCES `sys_store` (`id`) ON DELETE RESTRICT ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='O2O/团购对账表';
+
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- =============================================================================
--- 附：核心表关系速查
--- sys_tenant 1─N sys_store / sys_user / sys_role
+-- 附：核心表关系速查（均在租户 Schema 内；平台库见 sys_tenant/sys_permission）
+-- sys_tenant 1─N sys_store / sys_user / sys_role（跨 Schema，逻辑外键）
 -- sys_store  1─N sys_user / pms_product_store / inv_stock / om_order / om_shift
 -- pms_product 1─N pms_product_sku 1─N pms_store_price / inv_stock
--- pms_promotion 1─N pms_promotion_store / pms_promotion_sku
+-- pms_promotion 1─N pms_promotion_store / pms_promotion_sku（biz_type 区分零售/批发）
 -- inv_requisition 1─1 inv_transfer（审核后生成）
 -- inv_transfer 1─N inv_transfer_item
 -- om_order 1─N om_order_item / om_payment；1─N om_refund
 -- om_shift 1─N om_order（shift_id）；1─1 fin_store_deposit
 -- mem_member 1─1 mem_account；1─N mem_account_ledger / mem_recharge
+-- biz_customer 1─N biz_customer_price / biz_wholesale_order
+-- biz_wholesale_order 1─N biz_wholesale_order_item
+-- o2o_platform 1─N o2o_store_mapping / o2o_order / o2o_reconciliation
+-- o2o_order N─1 om_order（om_order_id）
 -- =============================================================================
