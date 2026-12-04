@@ -302,6 +302,12 @@
       <span>${esc(m.name)}</span>${m.access === 'read' ? '<span class="ro">只读</span>' : ''}</a>`;
   }
 
+  function navSingleHTML(g) {
+    const m = g.items[0];
+    return `<a class="nav-single ${state.route === m.route ? 'active' : ''}" data-route="${esc(m.route)}">
+      ${icon(GROUP_ICONS[g.name] || 'dots', 'g-icon')}<span>${esc(g.name)}</span>${m.access === 'read' ? '<span class="ro">只读</span>' : ''}</a>`;
+  }
+
   function renderSidebar() {
     const nav = document.getElementById('navScroll');
     if (!nav) return;
@@ -319,6 +325,8 @@
       });
       let html = `<div class="nav-search-label">搜索结果 · ${hits.length} 项</div>`;
       byGroup.forEach((items, name) => {
+        const g = state.groups.find((x) => x.name === name);
+        if (g && g.items.length === 1) { html += navSingleHTML(g); return; }
         html += `<div class="nav-group open"><div class="nav-group-head" style="cursor:default">${icon(GROUP_ICONS[name] || 'dots', 'g-icon')}<span>${esc(name)}</span></div><div class="nav-items">`;
         items.forEach((m) => { html += navItemHTML(m); });
         html += '</div></div>';
@@ -326,14 +334,14 @@
       nav.innerHTML = html;
       return;
     }
-    nav.innerHTML = state.groups.map((g) => `
+    nav.innerHTML = state.groups.map((g) => (g.items.length === 1 ? navSingleHTML(g) : `
       <div class="nav-group ${state.openGroups.has(g.name) ? 'open' : ''}">
         <button class="nav-group-head" data-group="${esc(g.name)}">
           ${icon(GROUP_ICONS[g.name] || 'dots', 'g-icon')}<span>${esc(g.name)}</span>
           <span class="g-count">${g.items.length}</span>${icon('chevron', 'chev')}
         </button>
         <div class="nav-items">${g.items.map(navItemHTML).join('')}</div>
-      </div>`).join('');
+      </div>`)).join('');
   }
 
   function renderTopbar() {
@@ -357,7 +365,9 @@
     const crumb = document.getElementById('crumb');
     const menu = state.menuByRoute.get(state.route);
     if (crumb) {
-      crumb.innerHTML = menu ? `<span>${esc(menu.group_name)}</span><span class="sep">/</span><b>${esc(menu.name)}</b>` : '<span>工作台</span>';
+      const group = menu ? state.groups.find((g) => g.name === menu.group_name) : null;
+      if (menu && group && group.items.length === 1) crumb.innerHTML = `<b>${esc(menu.group_name)}</b>`;
+      else crumb.innerHTML = menu ? `<span>${esc(menu.group_name)}</span><span class="sep">/</span><b>${esc(menu.name)}</b>` : '<span>工作台</span>';
     }
     const select = document.getElementById('storeSelect');
     if (select) select.addEventListener('change', () => {
@@ -472,7 +482,7 @@
     content.innerHTML = `
       <div class="page">
         <div class="page-head">
-          <div><div class="eyebrow">${esc(menu.group_name)} / ${esc(menu.name)}</div>
+          <div><div class="eyebrow">${esc(menu.group_name)}</div>
             <h1>${isStore ? '本店经营概况' : '经营概况'}</h1>
             <p>${isStore ? '仅展示当前门店的经营数据，数据范围由后端强制过滤，无法通过参数访问其他门店。' : '汇总全部门店的实售、客流、会员与退款指标，支持按门店、业务线与时间维度筛选。'}</p></div>
           <div class="head-actions"><span class="badge green">实时看板</span><span class="badge">${esc(p.role.name)}</span></div>

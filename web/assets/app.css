@@ -111,6 +111,11 @@ select.input { cursor: pointer; }
 .nav-scroll::-webkit-scrollbar { width: 6px; }
 .nav-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,.12); border-radius: 6px; }
 .nav-group { margin-bottom: 3px; }
+.nav-single { display: flex; align-items: center; gap: 9px; margin-bottom: 3px; padding: 9px 10px; border-radius: 9px; color: #cbd5e1; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: .15s; }
+.nav-single:hover { background: rgba(255,255,255,.05); color: #fff; }
+.nav-single.active { background: linear-gradient(90deg, rgba(99,102,241,.26), rgba(99,102,241,.08)); color: #fff; }
+.nav-single .g-icon { width: 17px; height: 17px; flex: 0 0 17px; opacity: .85; }
+.nav-single .ro { margin-left: auto; font-size: 9.5px; color: #64748b; border: 1px solid rgba(255,255,255,.1); padding: 0 4px; border-radius: 4px; }
 .nav-group-head { width: 100%; display: flex; align-items: center; gap: 9px; padding: 9px 10px; border: 0; border-radius: 9px; background: transparent; color: #94a3b8; cursor: pointer; font-size: 12.5px; font-weight: 600; transition: .15s; text-align: left; }
 .nav-group-head:hover { background: rgba(255,255,255,.05); color: #e2e8f0; }
 .nav-group-head .g-icon { width: 17px; height: 17px; flex: 0 0 17px; opacity: .8; }
