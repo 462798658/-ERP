@@ -1,0 +1,3099 @@
+{
+  "source": "docs/04-菜单权限清单.md",
+  "menus": [
+    {
+      "client": "hq",
+      "group": "首页",
+      "group_sort": 0,
+      "name": "经营概况",
+      "code": "dashboard:overview",
+      "route": "/dashboard",
+      "sort": 1,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "首页",
+      "group_sort": 0,
+      "name": "24小时营业趋势",
+      "code": "dashboard:trend",
+      "route": "/dashboard/trend",
+      "sort": 2,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "首页",
+      "group_sort": 0,
+      "name": "付款币种占比",
+      "code": "dashboard:payment",
+      "route": "/dashboard/payment",
+      "sort": 3,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "首页",
+      "group_sort": 0,
+      "name": "客单价/客流量",
+      "code": "dashboard:traffic",
+      "route": "/dashboard/traffic",
+      "sort": 4,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "首页",
+      "group_sort": 0,
+      "name": "异常/待办",
+      "code": "dashboard:todo",
+      "route": "/dashboard/todo",
+      "sort": 5,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "首页",
+      "group_sort": 0,
+      "name": "销售排行",
+      "code": "dashboard:ranking",
+      "route": "/dashboard/ranking",
+      "sort": 6,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "基础资料",
+      "group_sort": 1,
+      "name": "商品资料",
+      "code": "basedata:product:list",
+      "route": "/basedata/product",
+      "sort": 1,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "基础资料",
+      "group_sort": 1,
+      "name": "商品分类",
+      "code": "basedata:product:category",
+      "route": "/basedata/product/category",
+      "sort": 2,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "基础资料",
+      "group_sort": 1,
+      "name": "口味做法",
+      "code": "basedata:product:flavor",
+      "route": "/basedata/product/flavor",
+      "sort": 3,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "基础资料",
+      "group_sort": 1,
+      "name": "新品申请",
+      "code": "basedata:product:new-apply",
+      "route": "/basedata/product/new-apply",
+      "sort": 4,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "基础资料",
+      "group_sort": 1,
+      "name": "商品状态管理",
+      "code": "basedata:product:status",
+      "route": "/basedata/product/status",
+      "sort": 5,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "基础资料",
+      "group_sort": 1,
+      "name": "门店档案",
+      "code": "basedata:store:list",
+      "route": "/basedata/store",
+      "sort": 6,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "基础资料",
+      "group_sort": 1,
+      "name": "区域划分",
+      "code": "basedata:store:area",
+      "route": "/basedata/store/area",
+      "sort": 7,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "基础资料",
+      "group_sort": 1,
+      "name": "门店价格管理",
+      "code": "basedata:store:price",
+      "route": "/basedata/store/price",
+      "sort": 8,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "基础资料",
+      "group_sort": 1,
+      "name": "门店商品配置",
+      "code": "basedata:store:product-config",
+      "route": "/basedata/store/product-config",
+      "sort": 9,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "基础资料",
+      "group_sort": 1,
+      "name": "配置模板",
+      "code": "basedata:store:template",
+      "route": "/basedata/store/template",
+      "sort": 10,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "基础资料",
+      "group_sort": 1,
+      "name": "通用资料字典",
+      "code": "basedata:dict",
+      "route": "/basedata/dict",
+      "sort": 11,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "基础资料",
+      "group_sort": 1,
+      "name": "O2O外卖平台设置",
+      "code": "basedata:o2o-setting",
+      "route": "/basedata/o2o",
+      "sort": 12,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "营业员管理",
+      "code": "retail:config:cashier",
+      "route": "/retail/config/cashier",
+      "sort": 1,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "业绩统计",
+      "code": "retail:config:performance",
+      "route": "/retail/config/performance",
+      "sort": 2,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "提成方案",
+      "code": "retail:config:commission",
+      "route": "/retail/config/commission",
+      "sort": 3,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "支付接口配置",
+      "code": "retail:config:payment",
+      "route": "/retail/config/payment",
+      "sort": 4,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "付款币种设置",
+      "code": "retail:config:currency",
+      "route": "/retail/config/currency",
+      "sort": 5,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "折扣码方案",
+      "code": "retail:promo:discount-code",
+      "route": "/retail/promo/discount-code",
+      "sort": 6,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "促销计划",
+      "code": "retail:promo:plan",
+      "route": "/retail/promo/plan",
+      "sort": 7,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "当前促销查询",
+      "code": "retail:promo:current",
+      "route": "/retail/promo/current",
+      "sort": 8,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "促销销售查询",
+      "code": "retail:promo:sales",
+      "route": "/retail/promo/sales",
+      "sort": 9,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "门店调价单",
+      "code": "retail:promo:price-change",
+      "route": "/retail/promo/price-change",
+      "sort": 10,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "调价历史",
+      "code": "retail:promo:price-history",
+      "route": "/retail/promo/price-history",
+      "sort": 11,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "折扣码查询",
+      "code": "retail:promo:discount-code-query",
+      "route": "/retail/promo/discount-code-query",
+      "sort": 12,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "收银对账",
+      "code": "retail:report:reconcile",
+      "route": "/retail/report/reconcile",
+      "sort": 13,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "收银汇总",
+      "code": "retail:report:summary",
+      "route": "/retail/report/summary",
+      "sort": 14,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "收银监控",
+      "code": "retail:report:monitor",
+      "route": "/retail/report/monitor",
+      "sort": 15,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "收银流水",
+      "code": "retail:report:flow",
+      "route": "/retail/report/flow",
+      "sort": 16,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "收银历史查询",
+      "code": "retail:report:history",
+      "route": "/retail/report/history",
+      "sort": 17,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "O2O外卖报表",
+      "code": "retail:report:o2o",
+      "route": "/retail/report/o2o",
+      "sort": 18,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "团购对账",
+      "code": "retail:report:groupon",
+      "route": "/retail/report/groupon",
+      "sort": 19,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "外卖平台配置",
+      "code": "retail:o2o:platform",
+      "route": "/retail/o2o/platform",
+      "sort": 20,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "平台门店映射",
+      "code": "retail:o2o:store-mapping",
+      "route": "/retail/o2o/store-mapping",
+      "sort": 21,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "外卖订单管理",
+      "code": "retail:o2o:order",
+      "route": "/retail/o2o/order",
+      "sort": 22,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "O2O 对账",
+      "code": "retail:o2o:reconcile",
+      "route": "/retail/o2o/reconcile",
+      "sort": 23,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "现金日报",
+      "code": "retail:report:cash-daily",
+      "route": "/retail/report/cash-daily",
+      "sort": 24,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "零售管理",
+      "group_sort": 2,
+      "name": "上报记录",
+      "code": "retail:report:upload-record",
+      "route": "/retail/report/upload-record",
+      "sort": 25,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "采购管理",
+      "group_sort": 3,
+      "name": "采购订货",
+      "code": "purchase:biz:order",
+      "route": "/purchase/order",
+      "sort": 1,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "采购管理",
+      "group_sort": 3,
+      "name": "采购入库",
+      "code": "purchase:biz:inbound",
+      "route": "/purchase/inbound",
+      "sort": 2,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "采购管理",
+      "group_sort": 3,
+      "name": "补货申请",
+      "code": "purchase:biz:replenish",
+      "route": "/purchase/replenish",
+      "sort": 3,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "采购管理",
+      "group_sort": 3,
+      "name": "采购退货",
+      "code": "purchase:biz:return",
+      "route": "/purchase/return",
+      "sort": 4,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "采购管理",
+      "group_sort": 3,
+      "name": "退货申请",
+      "code": "purchase:biz:return-apply",
+      "route": "/purchase/return-apply",
+      "sort": 5,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "采购管理",
+      "group_sort": 3,
+      "name": "货商分类",
+      "code": "purchase:supplier:category",
+      "route": "/purchase/supplier/category",
+      "sort": 6,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "采购管理",
+      "group_sort": 3,
+      "name": "货商档案",
+      "code": "purchase:supplier:list",
+      "route": "/purchase/supplier",
+      "sort": 7,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "采购管理",
+      "group_sort": 3,
+      "name": "合同管理",
+      "code": "purchase:supplier:contract",
+      "route": "/purchase/supplier/contract",
+      "sort": 8,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "采购管理",
+      "group_sort": 3,
+      "name": "关联设置",
+      "code": "purchase:supplier:relation",
+      "route": "/purchase/supplier/relation",
+      "sort": 9,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "采购管理",
+      "group_sort": 3,
+      "name": "订货查询",
+      "code": "purchase:report:order-query",
+      "route": "/purchase/report/order-query",
+      "sort": 10,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "采购管理",
+      "group_sort": 3,
+      "name": "采购查询",
+      "code": "purchase:report:purchase-query",
+      "route": "/purchase/report/purchase-query",
+      "sort": 11,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "采购管理",
+      "group_sort": 3,
+      "name": "费用查询",
+      "code": "purchase:report:expense-query",
+      "route": "/purchase/report/expense-query",
+      "sort": 12,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "批发管理",
+      "group_sort": 4,
+      "name": "客户分类",
+      "code": "wholesale:customer:category",
+      "route": "/wholesale/customer/category",
+      "sort": 1,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "批发管理",
+      "group_sort": 4,
+      "name": "客户档案",
+      "code": "wholesale:customer:list",
+      "route": "/wholesale/customer",
+      "sort": 2,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "批发管理",
+      "group_sort": 4,
+      "name": "客户价格体系",
+      "code": "wholesale:customer:price",
+      "route": "/wholesale/customer/price",
+      "sort": 3,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "批发管理",
+      "group_sort": 4,
+      "name": "销售订货",
+      "code": "wholesale:biz:order",
+      "route": "/wholesale/order",
+      "sort": 4,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "批发管理",
+      "group_sort": 4,
+      "name": "批发销售",
+      "code": "wholesale:biz:sale",
+      "route": "/wholesale/sale",
+      "sort": 5,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "批发管理",
+      "group_sort": 4,
+      "name": "销售退货",
+      "code": "wholesale:biz:return",
+      "route": "/wholesale/return",
+      "sort": 6,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "批发管理",
+      "group_sort": 4,
+      "name": "批发促销",
+      "code": "wholesale:biz:promotion",
+      "route": "/wholesale/promotion",
+      "sort": 7,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "批发管理",
+      "group_sort": 4,
+      "name": "订货查询",
+      "code": "wholesale:report:order-query",
+      "route": "/wholesale/report/order-query",
+      "sort": 8,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "批发管理",
+      "group_sort": 4,
+      "name": "销售查询",
+      "code": "wholesale:report:sale-query",
+      "route": "/wholesale/report/sale-query",
+      "sort": 9,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "批发管理",
+      "group_sort": 4,
+      "name": "订货助手报表",
+      "code": "wholesale:report:assistant",
+      "route": "/wholesale/report/assistant",
+      "sort": 10,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "批发管理",
+      "group_sort": 4,
+      "name": "未交易客户报表",
+      "code": "wholesale:report:inactive",
+      "route": "/wholesale/report/inactive",
+      "sort": 11,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "库存管理",
+      "group_sort": 5,
+      "name": "库存调整",
+      "code": "inventory:operate:adjust",
+      "route": "/inventory/adjust",
+      "sort": 1,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "库存管理",
+      "group_sort": 5,
+      "name": "组装拆分",
+      "code": "inventory:operate:assemble",
+      "route": "/inventory/assemble",
+      "sort": 2,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "库存管理",
+      "group_sort": 5,
+      "name": "成本变更",
+      "code": "inventory:operate:cost-change",
+      "route": "/inventory/cost-change",
+      "sort": 3,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "库存管理",
+      "group_sort": 5,
+      "name": "盘点计划",
+      "code": "inventory:stocktake:plan",
+      "route": "/inventory/stocktake/plan",
+      "sort": 4,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "库存管理",
+      "group_sort": 5,
+      "name": "预盘单",
+      "code": "inventory:stocktake:pre",
+      "route": "/inventory/stocktake/pre",
+      "sort": 5,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "库存管理",
+      "group_sort": 5,
+      "name": "盘点单",
+      "code": "inventory:stocktake:order",
+      "route": "/inventory/stocktake/order",
+      "sort": 6,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "库存管理",
+      "group_sort": 5,
+      "name": "快速盘点",
+      "code": "inventory:stocktake:quick",
+      "route": "/inventory/stocktake/quick",
+      "sort": 7,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "库存管理",
+      "group_sort": 5,
+      "name": "差异查询",
+      "code": "inventory:stocktake:diff",
+      "route": "/inventory/stocktake/diff",
+      "sort": 8,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "库存管理",
+      "group_sort": 5,
+      "name": "商品库存查询",
+      "code": "inventory:report:stock-query",
+      "route": "/inventory/report/stock",
+      "sort": 9,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "库存管理",
+      "group_sort": 5,
+      "name": "调整查询",
+      "code": "inventory:report:adjust-query",
+      "route": "/inventory/report/adjust",
+      "sort": 10,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "库存管理",
+      "group_sort": 5,
+      "name": "盘点报表",
+      "code": "inventory:report:stocktake",
+      "route": "/inventory/report/stocktake",
+      "sort": 11,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "库存管理",
+      "group_sort": 5,
+      "name": "进销存报表",
+      "code": "inventory:report:in-out",
+      "route": "/inventory/report/in-out",
+      "sort": 12,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "库存管理",
+      "group_sort": 5,
+      "name": "预警报表",
+      "code": "inventory:report:warning",
+      "route": "/inventory/report/warning",
+      "sort": 13,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "库存管理",
+      "group_sort": 5,
+      "name": "月结管理",
+      "code": "inventory:report:month-close",
+      "route": "/inventory/report/month-close",
+      "sort": 14,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "库存管理",
+      "group_sort": 5,
+      "name": "盘点汇总",
+      "code": "inventory:report:stocktake-summary",
+      "route": "/inventory/report/stocktake-summary",
+      "sort": 15,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "会员分类",
+      "code": "member:profile:category",
+      "route": "/member/category",
+      "sort": 1,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "会员分群",
+      "code": "member:profile:group",
+      "route": "/member/group",
+      "sort": 2,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "会员档案",
+      "code": "member:profile:list",
+      "route": "/member/profile",
+      "sort": 3,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "会员设置",
+      "code": "member:profile:setting",
+      "route": "/member/setting",
+      "sort": 4,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "次卡设置",
+      "code": "member:profile:times-card",
+      "route": "/member/times-card",
+      "sort": 5,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "营销对象",
+      "code": "member:profile:target",
+      "route": "/member/target",
+      "sort": 6,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "积分规则",
+      "code": "member:biz:point-rule",
+      "route": "/member/point-rule",
+      "sort": 7,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "充值赠送",
+      "code": "member:biz:recharge-gift",
+      "route": "/member/recharge-gift",
+      "sort": 8,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "积分兑换",
+      "code": "member:biz:point-exchange",
+      "route": "/member/point-exchange",
+      "sort": 9,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "签到有礼",
+      "code": "member:biz:sign-in",
+      "route": "/member/sign-in",
+      "sort": 10,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "礼券管理",
+      "code": "member:biz:coupon",
+      "route": "/member/coupon",
+      "sort": 11,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "会员充值",
+      "code": "member:biz:recharge",
+      "route": "/member/recharge",
+      "sort": 12,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "未消费会员",
+      "code": "member:detail:noconsume",
+      "route": "/member/detail/noconsume",
+      "sort": 13,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "消费明细/历史",
+      "code": "member:detail:consume",
+      "route": "/member/detail/consume",
+      "sort": 14,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "储卡明细",
+      "code": "member:detail:stored-card",
+      "route": "/member/detail/stored-card",
+      "sort": 15,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "积分明细",
+      "code": "member:detail:point",
+      "route": "/member/detail/point",
+      "sort": 16,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "零钱明细",
+      "code": "member:detail:change",
+      "route": "/member/detail/change",
+      "sort": 17,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "生日提醒",
+      "code": "member:report:birthday",
+      "route": "/member/report/birthday",
+      "sort": 18,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "操作明细",
+      "code": "member:report:operate",
+      "route": "/member/report/operate",
+      "sort": 19,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "存取货明细",
+      "code": "member:report:access",
+      "route": "/member/report/access",
+      "sort": 20,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "次卡查询",
+      "code": "member:report:times-card",
+      "route": "/member/report/times-card",
+      "sort": 21,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "卡类变更",
+      "code": "member:report:card-change",
+      "route": "/member/report/card-change",
+      "sort": 22,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "会员管理",
+      "group_sort": 6,
+      "name": "售卡查询",
+      "code": "member:report:card-sale",
+      "route": "/member/report/card-sale",
+      "sort": 23,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "现金银行账户",
+      "code": "finance:account:cash-bank",
+      "route": "/finance/account",
+      "sort": 1,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "账户报表",
+      "code": "finance:account:report",
+      "route": "/finance/account/report",
+      "sort": 2,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "费用收支单/查询",
+      "code": "finance:account:expense",
+      "route": "/finance/account/expense",
+      "sort": 3,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "会员结算单/查询",
+      "code": "finance:account:member-settle",
+      "route": "/finance/account/member-settle",
+      "sort": 4,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "货商费用单",
+      "code": "finance:supplier:expense",
+      "route": "/finance/supplier/expense",
+      "sort": 5,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "货商结算单",
+      "code": "finance:supplier:settle",
+      "route": "/finance/supplier/settle",
+      "sort": 6,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "扣补单",
+      "code": "finance:supplier:adjust",
+      "route": "/finance/supplier/adjust",
+      "sort": 7,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "预付款",
+      "code": "finance:supplier:prepay",
+      "route": "/finance/supplier/prepay",
+      "sort": 8,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "对账单",
+      "code": "finance:supplier:statement",
+      "route": "/finance/supplier/statement",
+      "sort": 9,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "联营/代销结算",
+      "code": "finance:supplier:joint",
+      "route": "/finance/supplier/joint",
+      "sort": 10,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "联营/代销明细",
+      "code": "finance:supplier:joint-detail",
+      "route": "/finance/supplier/joint-detail",
+      "sort": 11,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "客户费用单",
+      "code": "finance:customer:expense",
+      "route": "/finance/customer/expense",
+      "sort": 12,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "客户预付款",
+      "code": "finance:customer:prepay",
+      "route": "/finance/customer/prepay",
+      "sort": 13,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "客户结算单",
+      "code": "finance:customer:settle",
+      "route": "/finance/customer/settle",
+      "sort": 14,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "客户补差单",
+      "code": "finance:customer:adjust",
+      "route": "/finance/customer/adjust",
+      "sort": 15,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "客户费用明细",
+      "code": "finance:customer:expense-detail",
+      "route": "/finance/customer/expense-detail",
+      "sort": 16,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "预付款报表",
+      "code": "finance:customer:prepay-report",
+      "route": "/finance/customer/prepay-report",
+      "sort": 17,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "客户账单查询",
+      "code": "finance:customer:bill",
+      "route": "/finance/customer/bill",
+      "sort": 18,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "门店费用单",
+      "code": "finance:store:expense",
+      "route": "/finance/store/expense",
+      "sort": 19,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "门店预付款",
+      "code": "finance:store:prepay",
+      "route": "/finance/store/prepay",
+      "sort": 20,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "门店结算单",
+      "code": "finance:store:settle",
+      "route": "/finance/store/settle",
+      "sort": 21,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "门店账单查询",
+      "code": "finance:store:bill",
+      "route": "/finance/store/bill",
+      "sort": 22,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "收银/商城交款单",
+      "code": "finance:store:deposit",
+      "route": "/finance/store/deposit",
+      "sort": 23,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "零售收银统计",
+      "code": "finance:store:retail-stat",
+      "route": "/finance/store/retail-stat",
+      "sort": 24,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "财务管理",
+      "group_sort": 7,
+      "name": "交款查询",
+      "code": "finance:store:deposit-query",
+      "route": "/finance/store/deposit-query",
+      "sort": 25,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "连锁管理",
+      "group_sort": 8,
+      "name": "要货申请",
+      "code": "chain:biz:requisition",
+      "route": "/chain/requisition",
+      "sort": 1,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "连锁管理",
+      "group_sort": 8,
+      "name": "调拨单",
+      "code": "chain:biz:transfer",
+      "route": "/chain/transfer",
+      "sort": 2,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "连锁管理",
+      "group_sort": 8,
+      "name": "调拨差异单",
+      "code": "chain:biz:transfer-diff",
+      "route": "/chain/transfer-diff",
+      "sort": 3,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "连锁管理",
+      "group_sort": 8,
+      "name": "要货申请查询",
+      "code": "chain:report:requisition",
+      "route": "/chain/report/requisition",
+      "sort": 4,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "连锁管理",
+      "group_sort": 8,
+      "name": "调拨查询",
+      "code": "chain:report:transfer",
+      "route": "/chain/report/transfer",
+      "sort": 5,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "连锁管理",
+      "group_sort": 8,
+      "name": "配送毛利",
+      "code": "chain:report:delivery-profit",
+      "route": "/chain/report/delivery-profit",
+      "sort": 6,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "决策分析",
+      "group_sort": 9,
+      "name": "商品销售汇总",
+      "code": "analysis:product:summary",
+      "route": "/analysis/product/summary",
+      "sort": 1,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "决策分析",
+      "group_sort": 9,
+      "name": "商品销售日报",
+      "code": "analysis:product:daily",
+      "route": "/analysis/product/daily",
+      "sort": 2,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "决策分析",
+      "group_sort": 9,
+      "name": "商品排行",
+      "code": "analysis:product:ranking",
+      "route": "/analysis/product/ranking",
+      "sort": 3,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "决策分析",
+      "group_sort": 9,
+      "name": "未销售报表",
+      "code": "analysis:product:unsold",
+      "route": "/analysis/product/unsold",
+      "sort": 4,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "决策分析",
+      "group_sort": 9,
+      "name": "商品对比分析",
+      "code": "analysis:product:compare",
+      "route": "/analysis/product/compare",
+      "sort": 5,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "决策分析",
+      "group_sort": 9,
+      "name": "门店销售汇总",
+      "code": "analysis:store:summary",
+      "route": "/analysis/store/summary",
+      "sort": 6,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "决策分析",
+      "group_sort": 9,
+      "name": "门店月销售分析",
+      "code": "analysis:store:monthly",
+      "route": "/analysis/store/monthly",
+      "sort": 7,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "决策分析",
+      "group_sort": 9,
+      "name": "日营业报表",
+      "code": "analysis:store:daily",
+      "route": "/analysis/store/daily",
+      "sort": 8,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "决策分析",
+      "group_sort": 9,
+      "name": "客流量分析",
+      "code": "analysis:store:traffic",
+      "route": "/analysis/store/traffic",
+      "sort": 9,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "决策分析",
+      "group_sort": 9,
+      "name": "毛利分析",
+      "code": "analysis:store:profit",
+      "route": "/analysis/store/profit",
+      "sort": 10,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "决策分析",
+      "group_sort": 9,
+      "name": "新品销售分析",
+      "code": "analysis:store:new-product",
+      "route": "/analysis/store/new-product",
+      "sort": 11,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "操作员管理",
+      "code": "system:user:operator",
+      "route": "/system/user",
+      "sort": 1,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "黑名单",
+      "code": "system:user:blacklist",
+      "route": "/system/user/blacklist",
+      "sort": 2,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "拣货组",
+      "code": "system:user:pick-group",
+      "route": "/system/user/pick-group",
+      "sort": 3,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "登录限制",
+      "code": "system:user:login-limit",
+      "route": "/system/user/login-limit",
+      "sort": 4,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "数据权限",
+      "code": "system:user:data-perm",
+      "route": "/system/user/data-perm",
+      "sort": 5,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "操作日志/历史",
+      "code": "system:user:log",
+      "route": "/system/user/log",
+      "sort": 6,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "大数据平台",
+      "code": "system:device:bigdata",
+      "route": "/system/device/bigdata",
+      "sort": 7,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "价格展示",
+      "code": "system:device:price-display",
+      "route": "/system/device/price-display",
+      "sort": 8,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "副屏广告",
+      "code": "system:device:screen-ad",
+      "route": "/system/device/screen-ad",
+      "sort": 9,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "自助机",
+      "code": "system:device:self-service",
+      "route": "/system/device/self-service",
+      "sort": 10,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "云打印",
+      "code": "system:device:cloud-print",
+      "route": "/system/device/cloud-print",
+      "sort": 11,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "标签打印",
+      "code": "system:device:label-print",
+      "route": "/system/device/label-print",
+      "sort": 12,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "商户资料",
+      "code": "system:merchant:profile",
+      "route": "/system/merchant/profile",
+      "sort": 13,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "续费",
+      "code": "system:merchant:renew",
+      "route": "/system/merchant/renew",
+      "sort": 14,
+      "roles": {
+        "HQ_OPERATOR": "read"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "终端管理",
+      "code": "system:merchant:terminal",
+      "route": "/system/merchant/terminal",
+      "sort": 15,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "接入授权",
+      "code": "system:merchant:auth",
+      "route": "/system/merchant/auth",
+      "sort": 16,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "系统设置",
+      "code": "system:merchant:setting",
+      "route": "/system/merchant/setting",
+      "sort": 17,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "小程序/公众号设置",
+      "code": "system:merchant:miniapp",
+      "route": "/system/merchant/miniapp",
+      "sort": 18,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "接口配置",
+      "code": "system:merchant:api",
+      "route": "/system/merchant/api",
+      "sort": 19,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "短信设置",
+      "code": "system:merchant:sms",
+      "route": "/system/merchant/sms",
+      "sort": 20,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "系统功能",
+      "group_sort": 10,
+      "name": "短信历史",
+      "code": "system:merchant:sms-history",
+      "route": "/system/merchant/sms-history",
+      "sort": 21,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "扩展模块",
+      "group_sort": 11,
+      "name": "微信商城",
+      "code": "extension:mall",
+      "route": "/extension/mall",
+      "sort": 1,
+      "roles": {
+        "HQ_OPERATOR": "read"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "扩展模块",
+      "group_sort": 11,
+      "name": "增值服务",
+      "code": "extension:value-added",
+      "route": "/extension/value-added",
+      "sort": 2,
+      "roles": {
+        "HQ_OPERATOR": "read"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店首页",
+      "group_sort": 12,
+      "name": "本店经营概况",
+      "code": "store:dashboard:overview",
+      "route": "/store/dashboard",
+      "sort": 1,
+      "roles": {
+        "STORE_MANAGER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店首页",
+      "group_sort": 12,
+      "name": "本店销售趋势",
+      "code": "store:dashboard:trend",
+      "route": "/store/dashboard/trend",
+      "sort": 2,
+      "roles": {
+        "STORE_MANAGER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店首页",
+      "group_sort": 12,
+      "name": "本店待办/预警",
+      "code": "store:dashboard:todo",
+      "route": "/store/dashboard/todo",
+      "sort": 3,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "read"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店首页",
+      "group_sort": 12,
+      "name": "本店销售排行",
+      "code": "store:dashboard:ranking",
+      "route": "/store/dashboard/ranking",
+      "sort": 4,
+      "roles": {
+        "STORE_MANAGER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "收银台",
+      "group_sort": 13,
+      "name": "收银开单",
+      "code": "store:cashier:pos",
+      "route": "/store/pos",
+      "sort": 1,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "收银台",
+      "group_sort": 13,
+      "name": "挂单/取单",
+      "code": "store:cashier:hold",
+      "route": "/store/pos/hold",
+      "sort": 2,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "收银台",
+      "group_sort": 13,
+      "name": "退款办理",
+      "code": "store:cashier:refund",
+      "route": "/store/pos/refund",
+      "sort": 3,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "收银台",
+      "group_sort": 13,
+      "name": "会员识别/充值",
+      "code": "store:cashier:member",
+      "route": "/store/pos/member",
+      "sort": 4,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "收银台",
+      "group_sort": 13,
+      "name": "小票补打",
+      "code": "store:cashier:reprint",
+      "route": "/store/pos/reprint",
+      "sort": 5,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "收银台",
+      "group_sort": 13,
+      "name": "离线订单补传",
+      "code": "store:cashier:offline-upload",
+      "route": "/store/pos/offline",
+      "sort": 6,
+      "roles": {
+        "STORE_MANAGER": "read",
+        "CASHIER": "read"
+      }
+    },
+    {
+      "client": "store",
+      "group": "收银台",
+      "group_sort": 13,
+      "name": "我的业绩",
+      "code": "store:cashier:my-performance",
+      "route": "/store/pos/performance",
+      "sort": 7,
+      "roles": {
+        "STORE_MANAGER": "read",
+        "CASHIER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "商品价格",
+      "group_sort": 14,
+      "name": "本店商品查询",
+      "code": "store:product:list",
+      "route": "/store/product",
+      "sort": 1,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "read"
+      }
+    },
+    {
+      "client": "store",
+      "group": "商品价格",
+      "group_sort": 14,
+      "name": "门店价格管理",
+      "code": "store:product:price",
+      "route": "/store/product/price",
+      "sort": 2,
+      "roles": {
+        "STORE_MANAGER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "商品价格",
+      "group_sort": 14,
+      "name": "调价申请",
+      "code": "store:product:price-change",
+      "route": "/store/product/price-change",
+      "sort": 3,
+      "roles": {
+        "STORE_MANAGER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "商品价格",
+      "group_sort": 14,
+      "name": "新品申请",
+      "code": "store:product:new-apply",
+      "route": "/store/product/new-apply",
+      "sort": 4,
+      "roles": {
+        "STORE_MANAGER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "商品价格",
+      "group_sort": 14,
+      "name": "当前促销查询",
+      "code": "store:product:promotion",
+      "route": "/store/product/promotion",
+      "sort": 5,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "read"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店库存",
+      "group_sort": 15,
+      "name": "库存查询",
+      "code": "store:inventory:stock",
+      "route": "/store/inventory/stock",
+      "sort": 1,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "read"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店库存",
+      "group_sort": 15,
+      "name": "库存预警",
+      "code": "store:inventory:warning",
+      "route": "/store/inventory/warning",
+      "sort": 2,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "read"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店库存",
+      "group_sort": 15,
+      "name": "盘点",
+      "code": "store:inventory:stocktake",
+      "route": "/store/inventory/stocktake",
+      "sort": 3,
+      "roles": {
+        "STORE_MANAGER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店库存",
+      "group_sort": 15,
+      "name": "要货申请",
+      "code": "store:inventory:requisition",
+      "route": "/store/inventory/requisition",
+      "sort": 4,
+      "roles": {
+        "STORE_MANAGER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店库存",
+      "group_sort": 15,
+      "name": "调拨单",
+      "code": "store:inventory:transfer",
+      "route": "/store/inventory/transfer",
+      "sort": 5,
+      "roles": {
+        "STORE_MANAGER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店库存",
+      "group_sort": 15,
+      "name": "调拨差异登记",
+      "code": "store:inventory:transfer-diff",
+      "route": "/store/inventory/transfer-diff",
+      "sort": 6,
+      "roles": {
+        "STORE_MANAGER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店库存",
+      "group_sort": 15,
+      "name": "进销存报表",
+      "code": "store:inventory:in-out",
+      "route": "/store/inventory/in-out",
+      "sort": 7,
+      "roles": {
+        "STORE_MANAGER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店会员",
+      "group_sort": 16,
+      "name": "会员建档/查询",
+      "code": "store:member:profile",
+      "route": "/store/member",
+      "sort": 1,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店会员",
+      "group_sort": 16,
+      "name": "会员充值",
+      "code": "store:member:recharge",
+      "route": "/store/member/recharge",
+      "sort": 2,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店会员",
+      "group_sort": 16,
+      "name": "本店消费明细",
+      "code": "store:member:consume",
+      "route": "/store/member/consume",
+      "sort": 3,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "read"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店会员",
+      "group_sort": 16,
+      "name": "储卡/积分明细",
+      "code": "store:member:ledger",
+      "route": "/store/member/ledger",
+      "sort": 4,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "read"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店会员",
+      "group_sort": 16,
+      "name": "生日提醒",
+      "code": "store:member:birthday",
+      "route": "/store/member/birthday",
+      "sort": 5,
+      "roles": {
+        "STORE_MANAGER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "交班报表",
+      "group_sort": 17,
+      "name": "开班/交班",
+      "code": "store:shift:manage",
+      "route": "/store/shift",
+      "sort": 1,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "交班报表",
+      "group_sort": 17,
+      "name": "交班审核",
+      "code": "store:shift:audit",
+      "route": "/store/shift/audit",
+      "sort": 2,
+      "roles": {
+        "STORE_MANAGER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "交班报表",
+      "group_sort": 17,
+      "name": "门店交款单",
+      "code": "store:shift:deposit",
+      "route": "/store/shift/deposit",
+      "sort": 3,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "read"
+      }
+    },
+    {
+      "client": "store",
+      "group": "交班报表",
+      "group_sort": 17,
+      "name": "收银汇总",
+      "code": "store:report:summary",
+      "route": "/store/report/summary",
+      "sort": 4,
+      "roles": {
+        "STORE_MANAGER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "交班报表",
+      "group_sort": 17,
+      "name": "收银流水",
+      "code": "store:report:flow",
+      "route": "/store/report/flow",
+      "sort": 5,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "read"
+      }
+    },
+    {
+      "client": "store",
+      "group": "交班报表",
+      "group_sort": 17,
+      "name": "现金日报",
+      "code": "store:report:cash-daily",
+      "route": "/store/report/cash-daily",
+      "sort": 6,
+      "roles": {
+        "STORE_MANAGER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "交班报表",
+      "group_sort": 17,
+      "name": "退款记录",
+      "code": "store:report:refund",
+      "route": "/store/report/refund",
+      "sort": 7,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "read"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店设置",
+      "group_sort": 18,
+      "name": "本店员工",
+      "code": "store:staff:list",
+      "route": "/store/staff",
+      "sort": 1,
+      "roles": {
+        "STORE_MANAGER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店设置",
+      "group_sort": 18,
+      "name": "员工业绩",
+      "code": "store:staff:performance",
+      "route": "/store/staff/performance",
+      "sort": 2,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "read"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店设置",
+      "group_sort": 18,
+      "name": "打印设置",
+      "code": "store:setting:print",
+      "route": "/store/setting/print",
+      "sort": 3,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "read"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店设置",
+      "group_sort": 18,
+      "name": "支付方式查看",
+      "code": "store:setting:payment",
+      "route": "/store/setting/payment",
+      "sort": 4,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "read"
+      }
+    },
+    {
+      "client": "store",
+      "group": "门店设置",
+      "group_sort": 18,
+      "name": "设备状态",
+      "code": "store:setting:device",
+      "route": "/store/setting/device",
+      "sort": 5,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "read"
+      }
+    },
+    {
+      "client": "store",
+      "group": "外卖履约",
+      "group_sort": 19,
+      "name": "外卖订单/接单",
+      "code": "store:o2o:order",
+      "route": "/store/o2o/order",
+      "sort": 1,
+      "roles": {
+        "STORE_MANAGER": "write",
+        "CASHIER": "read"
+      }
+    },
+    {
+      "client": "store",
+      "group": "外卖履约",
+      "group_sort": 19,
+      "name": "拒单/取消申请",
+      "code": "store:o2o:cancel",
+      "route": "/store/o2o/cancel",
+      "sort": 2,
+      "roles": {
+        "STORE_MANAGER": "write"
+      }
+    },
+    {
+      "client": "store",
+      "group": "外卖履约",
+      "group_sort": 19,
+      "name": "外卖对账查询",
+      "code": "store:o2o:reconcile",
+      "route": "/store/o2o/reconcile",
+      "sort": 3,
+      "roles": {
+        "STORE_MANAGER": "read"
+      }
+    },
+    {
+      "client": "platform",
+      "group": "平台首页",
+      "group_sort": 20,
+      "name": "全局经营看板",
+      "code": "platform:dashboard",
+      "route": "/platform/dashboard",
+      "sort": 1,
+      "roles": {
+        "PLATFORM_ADMIN": "write"
+      }
+    },
+    {
+      "client": "platform",
+      "group": "租户管理",
+      "group_sort": 21,
+      "name": "租户列表",
+      "code": "platform:tenant:list",
+      "route": "/platform/tenant",
+      "sort": 1,
+      "roles": {
+        "PLATFORM_ADMIN": "write"
+      }
+    },
+    {
+      "client": "platform",
+      "group": "租户管理",
+      "group_sort": 21,
+      "name": "开通租户",
+      "code": "platform:tenant:create",
+      "route": "/platform/tenant/create",
+      "sort": 2,
+      "roles": {
+        "PLATFORM_ADMIN": "write"
+      }
+    },
+    {
+      "client": "platform",
+      "group": "租户管理",
+      "group_sort": 21,
+      "name": "套餐管理",
+      "code": "platform:tenant:package",
+      "route": "/platform/tenant/package",
+      "sort": 3,
+      "roles": {
+        "PLATFORM_ADMIN": "write"
+      }
+    },
+    {
+      "client": "platform",
+      "group": "租户管理",
+      "group_sort": 21,
+      "name": "续费管理",
+      "code": "platform:tenant:renew",
+      "route": "/platform/tenant/renew",
+      "sort": 4,
+      "roles": {
+        "PLATFORM_ADMIN": "write"
+      }
+    },
+    {
+      "client": "platform",
+      "group": "租户管理",
+      "group_sort": 21,
+      "name": "停用/归档",
+      "code": "platform:tenant:status",
+      "route": "/platform/tenant/status",
+      "sort": 5,
+      "roles": {
+        "PLATFORM_ADMIN": "write"
+      }
+    },
+    {
+      "client": "platform",
+      "group": "平台配置",
+      "group_sort": 22,
+      "name": "全局字典",
+      "code": "platform:config:dict",
+      "route": "/platform/config/dict",
+      "sort": 1,
+      "roles": {
+        "PLATFORM_ADMIN": "write"
+      }
+    },
+    {
+      "client": "platform",
+      "group": "平台配置",
+      "group_sort": 22,
+      "name": "权限菜单维护",
+      "code": "platform:config:permission",
+      "route": "/platform/config/permission",
+      "sort": 2,
+      "roles": {
+        "PLATFORM_ADMIN": "write"
+      }
+    },
+    {
+      "client": "platform",
+      "group": "平台配置",
+      "group_sort": 22,
+      "name": "角色模板",
+      "code": "platform:config:role-template",
+      "route": "/platform/config/role-template",
+      "sort": 3,
+      "roles": {
+        "PLATFORM_ADMIN": "write"
+      }
+    },
+    {
+      "client": "platform",
+      "group": "平台配置",
+      "group_sort": 22,
+      "name": "编号规则",
+      "code": "platform:config:code-rule",
+      "route": "/platform/config/code-rule",
+      "sort": 4,
+      "roles": {
+        "PLATFORM_ADMIN": "write"
+      }
+    },
+    {
+      "client": "platform",
+      "group": "平台运维",
+      "group_sort": 23,
+      "name": "租户数据导出",
+      "code": "platform:ops:export",
+      "route": "/platform/ops/export",
+      "sort": 1,
+      "roles": {
+        "PLATFORM_ADMIN": "write"
+      }
+    },
+    {
+      "client": "platform",
+      "group": "平台运维",
+      "group_sort": 23,
+      "name": "数据清除审批",
+      "code": "platform:ops:data-clear",
+      "route": "/platform/ops/data-clear",
+      "sort": 2,
+      "roles": {
+        "PLATFORM_ADMIN": "write"
+      }
+    },
+    {
+      "client": "platform",
+      "group": "平台运维",
+      "group_sort": 23,
+      "name": "审计日志",
+      "code": "platform:ops:audit-log",
+      "route": "/platform/ops/audit-log",
+      "sort": 3,
+      "roles": {
+        "PLATFORM_ADMIN": "write"
+      }
+    },
+    {
+      "client": "platform",
+      "group": "平台运维",
+      "group_sort": 23,
+      "name": "系统监控",
+      "code": "platform:ops:monitor",
+      "route": "/platform/ops/monitor",
+      "sort": 4,
+      "roles": {
+        "PLATFORM_ADMIN": "write"
+      }
+    }
+  ],
+  "buttons": [
+    {
+      "name": "新增商品",
+      "code": "basedata:product:list:add",
+      "page_code": "basedata:product:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "编辑商品",
+      "code": "basedata:product:list:edit",
+      "page_code": "basedata:product:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "商品审核",
+      "code": "basedata:product:list:audit",
+      "page_code": "basedata:product:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "商品下发门店",
+      "code": "basedata:product:list:issue",
+      "page_code": "basedata:product:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "提交门店调价申请",
+      "code": "store:product:price:submit",
+      "page_code": "store:product:price",
+      "roles": [
+        "STORE_MANAGER"
+      ]
+    },
+    {
+      "name": "门店调价审核",
+      "code": "retail:promo:price-change:approve",
+      "page_code": "retail:promo:price-change",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "低于成本销售授权",
+      "code": "retail:price:below-cost",
+      "page_code": "retail:price",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "新建促销",
+      "code": "retail:promo:plan:add",
+      "page_code": "retail:promo:plan",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "停用促销",
+      "code": "retail:promo:plan:disable",
+      "page_code": "retail:promo:plan",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "库存调整",
+      "code": "inventory:operate:adjust:submit",
+      "page_code": "inventory:operate:adjust",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "盘点录入",
+      "code": "store:inventory:stocktake:input",
+      "page_code": "store:inventory:stocktake",
+      "roles": [
+        "STORE_MANAGER"
+      ]
+    },
+    {
+      "name": "盘点审核",
+      "code": "inventory:stocktake:order:audit",
+      "page_code": "inventory:stocktake:order",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "发起要货",
+      "code": "store:inventory:requisition:add",
+      "page_code": "store:inventory:requisition",
+      "roles": [
+        "STORE_MANAGER"
+      ]
+    },
+    {
+      "name": "要货审核",
+      "code": "chain:biz:requisition:audit",
+      "page_code": "chain:biz:requisition",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "调拨发货",
+      "code": "chain:biz:transfer:ship",
+      "page_code": "chain:biz:transfer",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "调拨收货",
+      "code": "store:inventory:transfer:receive",
+      "page_code": "store:inventory:transfer",
+      "roles": [
+        "STORE_MANAGER"
+      ]
+    },
+    {
+      "name": "差异确认",
+      "code": "chain:biz:transfer-diff:confirm",
+      "page_code": "chain:biz:transfer-diff",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "收银开单",
+      "code": "store:cashier:pos:checkout",
+      "page_code": "store:cashier:pos",
+      "roles": [
+        "STORE_MANAGER",
+        "CASHIER"
+      ]
+    },
+    {
+      "name": "整单退款",
+      "code": "store:cashier:refund:full",
+      "page_code": "store:cashier:refund",
+      "roles": [
+        "STORE_MANAGER",
+        "CASHIER"
+      ]
+    },
+    {
+      "name": "超额退款审批",
+      "code": "store:cashier:refund:approve",
+      "page_code": "store:cashier:refund",
+      "roles": [
+        "HQ_OPERATOR",
+        "STORE_MANAGER"
+      ]
+    },
+    {
+      "name": "无原单退款",
+      "code": "store:cashier:refund:no-original",
+      "page_code": "store:cashier:refund",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "开班",
+      "code": "store:shift:manage:open",
+      "page_code": "store:shift:manage",
+      "roles": [
+        "STORE_MANAGER",
+        "CASHIER"
+      ]
+    },
+    {
+      "name": "交班",
+      "code": "store:shift:manage:close",
+      "page_code": "store:shift:manage",
+      "roles": [
+        "STORE_MANAGER",
+        "CASHIER"
+      ]
+    },
+    {
+      "name": "交班审核",
+      "code": "store:shift:audit:approve",
+      "page_code": "store:shift:audit",
+      "roles": [
+        "HQ_OPERATOR",
+        "STORE_MANAGER"
+      ]
+    },
+    {
+      "name": "交款确认",
+      "code": "finance:store:deposit:confirm",
+      "page_code": "finance:store:deposit",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "数据清除",
+      "code": "system:merchant:data-clear:execute",
+      "page_code": "system:merchant:data-clear",
+      "roles": [
+        "PLATFORM_ADMIN"
+      ]
+    },
+    {
+      "name": "会员开卡",
+      "code": "store:member:profile:add",
+      "page_code": "store:member:profile",
+      "roles": [
+        "HQ_OPERATOR",
+        "STORE_MANAGER",
+        "CASHIER"
+      ]
+    },
+    {
+      "name": "会员充值",
+      "code": "store:member:recharge:submit",
+      "page_code": "store:member:recharge",
+      "roles": [
+        "HQ_OPERATOR",
+        "STORE_MANAGER",
+        "CASHIER"
+      ]
+    },
+    {
+      "name": "充值退款",
+      "code": "member:biz:recharge:refund",
+      "page_code": "member:biz:recharge",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "积分调整",
+      "code": "member:detail:point:adjust",
+      "page_code": "member:detail:point",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "会员冻结",
+      "code": "member:profile:list:freeze",
+      "page_code": "member:profile:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "新增批发客户",
+      "code": "wholesale:customer:list:add",
+      "page_code": "wholesale:customer:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "维护客户价格",
+      "code": "wholesale:customer:price:edit",
+      "page_code": "wholesale:customer:price",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "新建批发订单",
+      "code": "wholesale:biz:order:add",
+      "page_code": "wholesale:biz:order",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "批发订单审核",
+      "code": "wholesale:biz:order:audit",
+      "page_code": "wholesale:biz:order",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "批发出库",
+      "code": "wholesale:biz:order:outbound",
+      "page_code": "wholesale:biz:order",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "批发退货",
+      "code": "wholesale:biz:return:add",
+      "page_code": "wholesale:biz:return",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "超额信用审批",
+      "code": "wholesale:biz:order:credit-approve",
+      "page_code": "wholesale:biz:order",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "配置外卖平台",
+      "code": "retail:o2o:platform:edit",
+      "page_code": "retail:o2o:platform",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "外卖接单",
+      "code": "store:o2o:order:accept",
+      "page_code": "store:o2o:order",
+      "roles": [
+        "STORE_MANAGER",
+        "CASHIER"
+      ]
+    },
+    {
+      "name": "外卖拒单",
+      "code": "store:o2o:order:reject",
+      "page_code": "store:o2o:order",
+      "roles": [
+        "STORE_MANAGER"
+      ]
+    },
+    {
+      "name": "执行 O2O 对账",
+      "code": "retail:o2o:reconcile:execute",
+      "page_code": "retail:o2o:reconcile",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "对账差异确认",
+      "code": "retail:o2o:reconcile:confirm",
+      "page_code": "retail:o2o:reconcile",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    }
+  ]
+}
