@@ -14,11 +14,6 @@ def item(name, code, route, mgr="write", cash=None):
 HQ = [
     ("首页", [
         ("经营概况", "dashboard:overview", "/dashboard"),
-        ("24小时营业趋势", "dashboard:trend", "/dashboard/trend"),
-        ("付款币种占比", "dashboard:payment", "/dashboard/payment"),
-        ("客单价/客流量", "dashboard:traffic", "/dashboard/traffic"),
-        ("异常/待办", "dashboard:todo", "/dashboard/todo"),
-        ("销售排行", "dashboard:ranking", "/dashboard/ranking"),
     ]),
     ("基础资料", [
         ("商品资料", "basedata:product:list", "/basedata/product"),
@@ -210,9 +205,6 @@ HQ = [
 STORE = [
     ("门店首页", [
         item("本店经营概况", "store:dashboard:overview", "/store/dashboard", "write", None),
-        item("今日待办", "store:dashboard:todo", "/store/dashboard/todo", "write", "read"),
-        item("本店销售排行", "store:dashboard:ranking", "/store/dashboard/ranking", "write", None),
-        item("数据权限说明", "store:dashboard:scope", "/store/dashboard/scope", "read", None),
     ]),
     ("收银台", [
         item("收银开单", "store:cashier:pos", "/store/pos", "write", "write"),

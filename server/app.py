@@ -175,7 +175,17 @@ def handle(method, path, query, body, headers, ip):
         if not db.role_menu_access(tenant_no, role, required):
             raise ApiError(403, "当前角色无首页看板访问权限")
         store_ids = resolve_scope(payload, tenant_no, query.get("storeId", [""])[0])
-        data = db.dashboard(tenant_no, store_ids, query.get("range", ["today"])[0], role)
+        biz_line = (query.get("bizLine", [""])[0] or "").strip() or None
+        if biz_line not in ("门店零售", "O2O外卖", "批发"):
+            biz_line = None
+        rank_dim = query.get("rankDim", ["product"])[0]
+        if rank_dim not in ("product", "category"):
+            rank_dim = "product"
+        rank_metric = query.get("rankMetric", ["amount"])[0]
+        if rank_metric not in ("amount", "qty"):
+            rank_metric = "amount"
+        data = db.dashboard(tenant_no, store_ids, query.get("range", ["today"])[0], role,
+                            biz_line=biz_line, rank_dim=rank_dim, rank_metric=rank_metric)
         profile = db.user_profile(tenant_no, payload["uid"])
         data["scope"] = {"role": role, "role_name": profile["role"]["name"], "scope_label": profile["role"]["scope_label"],
                          "own_store": payload.get("store", 0), "stores": profile["stores"], "active_stores": store_ids}

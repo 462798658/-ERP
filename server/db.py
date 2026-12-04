@@ -45,6 +45,8 @@ PRODUCTS = [
 ]
 PAY_TYPES = ["微信", "支付宝", "现金", "储值卡", "银行卡"]
 PAY_WEIGHTS = [42, 26, 14, 10, 8]
+BIZ_LINES = ["门店零售", "O2O外卖", "批发"]
+BIZ_LINE_WEIGHTS = [62, 25, 13]
 SURNAMES = "赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜"
 GIVEN = ["伟", "芳", "娜", "敏", "静", "磊", "洋", "勇", "艳", "杰", "娟", "涛", "明", "超", "秀英", "霞", "平", "刚"]
 
@@ -111,7 +113,7 @@ CREATE TABLE IF NOT EXISTS biz_order (
   id INTEGER PRIMARY KEY AUTOINCREMENT, store_id INTEGER NOT NULL, order_no TEXT NOT NULL,
   cashier_id INTEGER DEFAULT 0, cashier_name TEXT DEFAULT '', member_id INTEGER DEFAULT 0,
   amount REAL DEFAULT 0, pay_type TEXT DEFAULT '', status TEXT DEFAULT 'paid', refund_amount REAL DEFAULT 0,
-  created_at TEXT NOT NULL
+  biz_line TEXT DEFAULT '门店零售', created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS biz_order_item (
   id INTEGER PRIMARY KEY AUTOINCREMENT, order_id INTEGER NOT NULL, product_id INTEGER NOT NULL,
@@ -347,10 +349,11 @@ def seed_business_data(conn, tenant_id, store_ids):
                 cashier_id, cashier_name = rnd.choice(staff[sid])
                 member_id = rnd.choice(members[sid]) if rnd.random() < 0.45 else 0
                 pay_type = rnd.choices(PAY_TYPES, weights=PAY_WEIGHTS)[0]
+                biz_line = rnd.choices(BIZ_LINES, weights=BIZ_LINE_WEIGHTS)[0]
                 cur = conn.execute("""INSERT INTO biz_order(store_id,order_no,cashier_id,cashier_name,member_id,
-                    amount,pay_type,status,refund_amount,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                    amount,pay_type,status,refund_amount,biz_line,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
                                    (sid, f"SO{created.strftime('%Y%m%d')}{seq:05d}", cashier_id, cashier_name,
-                                    member_id, 0, pay_type, "paid", 0, fmt(created)))
+                                    member_id, 0, pay_type, "paid", 0, biz_line, fmt(created)))
                 oid = cur.lastrowid
                 amount = 0.0
                 for pid, pname, price in rnd.sample(product_ids, rnd.randint(1, 3)):
@@ -452,10 +455,13 @@ def get_stores(tenant_no):
     return rows
 
 
-def _period_metrics(conn, store_ids, start, end):
+def _period_metrics(conn, store_ids, start, end, biz_line=None):
     ph = ",".join("?" * len(store_ids))
     base = f"o.store_id IN ({ph}) AND o.created_at >= ? AND o.created_at < ?"
     args = [*store_ids, fmt(start), fmt(end)]
+    if biz_line:
+        base += " AND o.biz_line = ?"
+        args.append(biz_line)
     paid = conn.execute(f"SELECT COUNT(*) c, COALESCE(SUM(o.amount),0) s FROM biz_order o WHERE {base} AND o.status='paid'", args).fetchone()
     refund = conn.execute(f"SELECT COALESCE(SUM(o.refund_amount),0) s FROM biz_order o WHERE {base} AND o.status='refunded'", args).fetchone()["s"]
     recharge = conn.execute(f"SELECT COALESCE(SUM(amount),0) s FROM biz_recharge WHERE store_id IN ({ph}) AND created_at >= ? AND created_at < ?",
@@ -473,7 +479,7 @@ def _pct(cur, prev):
     return round((cur - prev) / prev * 100, 1) if prev else None
 
 
-def dashboard(tenant_no, store_ids, range_code, role_code):
+def dashboard(tenant_no, store_ids, range_code, role_code, biz_line=None, rank_dim="product", rank_metric="amount"):
     conn = connect(tenant_db_path(tenant_no))
     now = now_cn()
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -483,8 +489,8 @@ def dashboard(tenant_no, store_ids, range_code, role_code):
         start, prev_start, prev_end = today - timedelta(days=29), today - timedelta(days=59), today - timedelta(days=29)
     else:
         range_code, start, prev_start, prev_end = "today", today, today - timedelta(days=1), today
-    cur = _period_metrics(conn, store_ids, start, now)
-    prev = _period_metrics(conn, store_ids, prev_start, prev_end)
+    cur = _period_metrics(conn, store_ids, start, now, biz_line)
+    prev = _period_metrics(conn, store_ids, prev_start, prev_end, biz_line)
     kpis = [
         {"key": "sales", "label": "实售金额", "value": cur["sales"], "unit": "元", "delta": _pct(cur["sales"], prev["sales"])},
         {"key": "revenue", "label": "营业额", "value": cur["revenue"], "unit": "元", "delta": _pct(cur["revenue"], prev["revenue"])},
@@ -496,41 +502,48 @@ def dashboard(tenant_no, store_ids, range_code, role_code):
         {"key": "stored_pay", "label": "储卡消费", "value": cur["stored_pay"], "unit": "元", "delta": _pct(cur["stored_pay"], prev["stored_pay"])},
     ]
     ph = ",".join("?" * len(store_ids))
+    line_sql = " AND o.biz_line = ?" if biz_line else ""
+    line_args = [biz_line] if biz_line else []
     if range_code == "today":
         labels = [f"{h:02d}:00" for h in range(24)]
         values = [0.0] * 24
-        for r in conn.execute(f"""SELECT CAST(strftime('%H', created_at) AS INTEGER) h, COALESCE(SUM(amount),0) s
-            FROM biz_order WHERE store_id IN ({ph}) AND status='paid' AND created_at>=? GROUP BY h""",
-                             [*store_ids, fmt(start)]):
+        counts = [0] * 24
+        for r in conn.execute(f"""SELECT CAST(strftime('%H', o.created_at) AS INTEGER) h,
+            COALESCE(SUM(o.amount),0) s, COUNT(*) c FROM biz_order o
+            WHERE o.store_id IN ({ph}) AND o.status='paid' AND o.created_at>=?{line_sql}
+            GROUP BY h""", [*store_ids, fmt(start), *line_args]):
             values[r["h"]] = round(r["s"], 2)
+            counts[r["h"]] = r["c"]
         trend_title = "24 小时营业趋势"
     else:
         days = 7 if range_code == "7d" else 30
-        labels, values = [], []
+        labels, values, counts = [], [], []
         for i in range(days):
             d = start + timedelta(days=i)
             labels.append(d.strftime("%m-%d"))
-            row = conn.execute(f"""SELECT COALESCE(SUM(amount),0) s FROM biz_order WHERE store_id IN ({ph})
-                AND status='paid' AND created_at>=? AND created_at<?""",
-                               [*store_ids, fmt(d), fmt(d + timedelta(days=1))]).fetchone()
+            row = conn.execute(f"""SELECT COALESCE(SUM(o.amount),0) s, COUNT(*) c FROM biz_order o
+                WHERE o.store_id IN ({ph}) AND o.status='paid' AND o.created_at>=? AND o.created_at<?{line_sql}""",
+                               [*store_ids, fmt(d), fmt(d + timedelta(days=1)), *line_args]).fetchone()
             values.append(round(row["s"], 2))
+            counts.append(row["c"])
         trend_title = f"近 {days} 天营业趋势"
+    traffic_avg = [round(values[i] / counts[i], 2) if counts[i] else 0 for i in range(len(values))]
     payments = [{"name": r["name"] or "其他", "value": round(r["s"], 2)} for r in conn.execute(
-        f"""SELECT pay_type name, COALESCE(SUM(amount),0) s FROM biz_order WHERE store_id IN ({ph})
-            AND status='paid' AND created_at>=? GROUP BY pay_type ORDER BY s DESC""", [*store_ids, fmt(start)])]
-    if len(store_ids) > 1:
-        ranking = {"title": "门店销售排行", "items": [
-            {"name": r["name"], "value": round(r["v"], 2), "sub": f'{r["c"]} 单'} for r in conn.execute(
-                f"""SELECT s.store_name name, COALESCE(SUM(o.amount),0) v, COUNT(o.id) c FROM sys_store s
-                    LEFT JOIN biz_order o ON o.store_id=s.id AND o.status='paid' AND o.created_at>=?
-                    WHERE s.id IN ({ph}) GROUP BY s.id ORDER BY v DESC""", [fmt(start), *store_ids])]}
-    else:
-        ranking = {"title": "商品销售排行", "items": [
-            {"name": r["name"], "value": round(r["v"], 2), "sub": f'{int(r["q"])} 件'} for r in conn.execute(
-                f"""SELECT i.product_name name, COALESCE(SUM(i.amount),0) v, COALESCE(SUM(i.qty),0) q
-                    FROM biz_order_item i JOIN biz_order o ON o.id=i.order_id
-                    WHERE o.store_id IN ({ph}) AND o.status='paid' AND o.created_at>=?
-                    GROUP BY i.product_name ORDER BY v DESC LIMIT 8""", [*store_ids, fmt(start)])]}
+        f"""SELECT o.pay_type name, COALESCE(SUM(o.amount),0) s FROM biz_order o
+            WHERE o.store_id IN ({ph}) AND o.status='paid' AND o.created_at>=?{line_sql}
+            GROUP BY o.pay_type ORDER BY s DESC""", [*store_ids, fmt(start), *line_args])]
+    is_cat = rank_dim == "category"
+    group_col = "p.category" if is_cat else "i.product_name"
+    prod_join = " JOIN biz_product p ON p.id = i.product_id" if is_cat else ""
+    order_col = "qty" if rank_metric == "qty" else "amount"
+    rank_rows = conn.execute(
+        f"""SELECT {group_col} name, COALESCE(SUM(i.amount),0) amount, COALESCE(SUM(i.qty),0) qty
+            FROM biz_order_item i JOIN biz_order o ON o.id = i.order_id{prod_join}
+            WHERE o.store_id IN ({ph}) AND o.status='paid' AND o.created_at>=?{line_sql}
+            GROUP BY {group_col} ORDER BY {order_col} DESC LIMIT 8""",
+        [*store_ids, fmt(start), *line_args]).fetchall()
+    ranking = {"title": ("分类" if is_cat else "商品") + "销售排行", "dim": rank_dim, "metric": rank_metric,
+               "items": [{"name": r["name"], "amount": round(r["amount"], 2), "qty": int(r["qty"])} for r in rank_rows]}
     todos = []
     low = conn.execute(f"SELECT COUNT(*) c FROM biz_inventory WHERE store_id IN ({ph}) AND qty<=warning_qty", store_ids).fetchone()["c"]
     exp = conn.execute(f"SELECT COUNT(*) c FROM biz_inventory WHERE store_id IN ({ph}) AND expiry_date<=?",
@@ -548,8 +561,9 @@ def dashboard(tenant_no, store_ids, range_code, role_code):
     if not todos:
         todos.append({"level": "ok", "title": "暂无待办，经营状态良好", "tag": "系统"})
     conn.close()
-    return {"range": range_code, "kpis": kpis,
+    return {"range": range_code, "biz_lines": BIZ_LINES, "kpis": kpis,
             "trend": {"title": trend_title, "labels": labels, "values": values},
+            "traffic": {"labels": labels, "orders": counts, "avg": traffic_avg},
             "payments": payments, "ranking": ranking, "todos": todos}
 
 

@@ -15,66 +15,6 @@
     },
     {
       "client": "hq",
-      "group": "首页",
-      "group_sort": 0,
-      "name": "24小时营业趋势",
-      "code": "dashboard:trend",
-      "route": "/dashboard/trend",
-      "sort": 2,
-      "roles": {
-        "HQ_OPERATOR": "write"
-      }
-    },
-    {
-      "client": "hq",
-      "group": "首页",
-      "group_sort": 0,
-      "name": "付款币种占比",
-      "code": "dashboard:payment",
-      "route": "/dashboard/payment",
-      "sort": 3,
-      "roles": {
-        "HQ_OPERATOR": "write"
-      }
-    },
-    {
-      "client": "hq",
-      "group": "首页",
-      "group_sort": 0,
-      "name": "客单价/客流量",
-      "code": "dashboard:traffic",
-      "route": "/dashboard/traffic",
-      "sort": 4,
-      "roles": {
-        "HQ_OPERATOR": "write"
-      }
-    },
-    {
-      "client": "hq",
-      "group": "首页",
-      "group_sort": 0,
-      "name": "异常/待办",
-      "code": "dashboard:todo",
-      "route": "/dashboard/todo",
-      "sort": 5,
-      "roles": {
-        "HQ_OPERATOR": "write"
-      }
-    },
-    {
-      "client": "hq",
-      "group": "首页",
-      "group_sort": 0,
-      "name": "销售排行",
-      "code": "dashboard:ranking",
-      "route": "/dashboard/ranking",
-      "sort": 6,
-      "roles": {
-        "HQ_OPERATOR": "write"
-      }
-    },
-    {
-      "client": "hq",
       "group": "基础资料",
       "group_sort": 1,
       "name": "商品资料",
@@ -2039,43 +1979,6 @@
       "sort": 1,
       "roles": {
         "STORE_MANAGER": "write"
-      }
-    },
-    {
-      "client": "store",
-      "group": "门店首页",
-      "group_sort": 12,
-      "name": "今日待办",
-      "code": "store:dashboard:todo",
-      "route": "/store/dashboard/todo",
-      "sort": 2,
-      "roles": {
-        "STORE_MANAGER": "write",
-        "CASHIER": "read"
-      }
-    },
-    {
-      "client": "store",
-      "group": "门店首页",
-      "group_sort": 12,
-      "name": "本店销售排行",
-      "code": "store:dashboard:ranking",
-      "route": "/store/dashboard/ranking",
-      "sort": 3,
-      "roles": {
-        "STORE_MANAGER": "write"
-      }
-    },
-    {
-      "client": "store",
-      "group": "门店首页",
-      "group_sort": 12,
-      "name": "数据权限说明",
-      "code": "store:dashboard:scope",
-      "route": "/store/dashboard/scope",
-      "sort": 4,
-      "roles": {
-        "STORE_MANAGER": "read"
       }
     },
     {

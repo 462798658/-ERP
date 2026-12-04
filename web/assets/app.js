@@ -3,7 +3,9 @@
   const appEl = document.getElementById('app');
   const state = {
     token: localStorage.getItem('ls_token') || '', profile: null, home: '', route: location.pathname,
-    range: 'today', storeId: localStorage.getItem('ls_store') || 'all', openGroups: new Set(), search: '',
+    range: 'today', storeId: localStorage.getItem('ls_store') || 'all', bizLine: 'all',
+    rankDim: 'product', rankMetric: 'amount',
+    openGroups: new Set(), search: '',
     groups: [], menuByRoute: new Map(), menuByCode: new Map(), buttonByPage: new Map(), dashboard: null,
     posCart: [], posCat: '全部',
   };
@@ -463,16 +465,22 @@
     const isStore = p.role.scope === 'STORE';
     const storeName = isStore ? (p.stores[0]?.store_name || '本门店') : `${p.stores.length} 家门店`;
     const ranges = [{ k: 'today', t: '今日' }, { k: '7d', t: '近 7 日' }, { k: '30d', t: '近 30 日' }];
+    const storeOptions = [`<option value="all" ${state.storeId === 'all' ? 'selected' : ''}>全部门店</option>`]
+      .concat(p.stores.map((s) => `<option value="${s.id}" ${state.storeId === String(s.id) ? 'selected' : ''}>${esc(s.store_name)}</option>`)).join('');
+    const lineOptions = ['门店零售', 'O2O外卖', '批发']
+      .map((l) => `<option value="${l}" ${state.bizLine === l ? 'selected' : ''}>${l}</option>`).join('');
     content.innerHTML = `
       <div class="page">
         <div class="page-head">
           <div><div class="eyebrow">${esc(menu.group_name)} / ${esc(menu.name)}</div>
             <h1>${isStore ? '本店经营概况' : '经营概况'}</h1>
-            <p>${isStore ? '仅展示当前门店的经营数据，数据范围由后端强制过滤，无法通过参数访问其他门店。' : '汇总全部门店的实售、客流、会员与退款指标，支持按门店与时间维度筛选。'}</p></div>
+            <p>${isStore ? '仅展示当前门店的经营数据，数据范围由后端强制过滤，无法通过参数访问其他门店。' : '汇总全部门店的实售、客流、会员与退款指标，支持按门店、业务线与时间维度筛选。'}</p></div>
           <div class="head-actions"><span class="badge green">实时看板</span><span class="badge">${esc(p.role.name)}</span></div>
         </div>
         <div class="toolbar">
           <div class="segmented" id="rangeSeg">${ranges.map((r) => `<button type="button" data-range="${r.k}" class="${state.range === r.k ? 'active' : ''}">${r.t}</button>`).join('')}</div>
+          ${isStore ? '' : `<span class="store-select-wrap">${icon('store')}<select class="store-select" id="dashStoreSelect">${storeOptions}</select></span>`}
+          <span class="store-select-wrap">${icon('layers')}<select class="store-select" id="lineSelect"><option value="all" ${state.bizLine === 'all' ? 'selected' : ''}>全部业务线</option>${lineOptions}</select></span>
           <span class="muted" style="font-size:12px">数据范围：${esc(isStore ? storeName : (state.storeId === 'all' ? '全部门店' : (p.stores.find((s) => String(s.id) === state.storeId)?.store_name || '全部门店')))}</span>
           <span class="muted" style="font-size:12px;margin-left:auto">更新于 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}</span>
         </div>
@@ -492,6 +500,18 @@
       document.querySelectorAll('#rangeSeg [data-range]').forEach((b) => b.classList.toggle('active', b === btn));
       loadDashboard();
     }));
+    const dashStore = document.getElementById('dashStoreSelect');
+    if (dashStore) dashStore.addEventListener('change', () => {
+      state.storeId = dashStore.value;
+      localStorage.setItem('ls_store', state.storeId);
+      renderTopbar();
+      renderDashboard(menu);
+    });
+    const lineSelect = document.getElementById('lineSelect');
+    if (lineSelect) lineSelect.addEventListener('change', () => {
+      state.bizLine = lineSelect.value;
+      loadDashboard();
+    });
     bindScopeCheck();
     loadDashboard();
   }
@@ -500,8 +520,9 @@
     const body = document.getElementById('dashBody');
     if (!body) return;
     body.innerHTML = '<div class="panel"><div class="loading-block"><div class="spinner"></div>正在加载经营数据…</div></div>';
-    const params = new URLSearchParams({ range: state.range });
+    const params = new URLSearchParams({ range: state.range, rankDim: state.rankDim, rankMetric: state.rankMetric });
     if (state.profile.role.scope !== 'STORE' && state.storeId !== 'all') params.set('storeId', state.storeId);
+    if (state.bizLine !== 'all') params.set('bizLine', state.bizLine);
     try {
       state.dashboard = await api('/api/dashboard/overview?' + params.toString());
       renderDashboardData(state.dashboard);
@@ -519,7 +540,7 @@
     const txt = d == null ? '—' : `${d > 0 ? '+' : ''}${d}%`;
     return `<div class="kpi-card"><div class="kpi-label"><i></i>${esc(k.label)}</div>
       <div class="kpi-value">${value}<small>${esc(k.unit)}</small></div>
-      <div class="kpi-foot"><span class="delta ${cls}">${txt}</span><span>${state.range === 'today' ? '较昨日' : '较上期'}</span></div></div>`;
+      <div class="kpi-foot"><span class="delta ${cls}">${txt}</span><span>${state.range === 'today' ? '日环比' : '较上期'}</span></div></div>`;
   }
 
   function compact(v) {
@@ -558,6 +579,38 @@
       ${dots}${xLabels}</svg>`;
   }
 
+  function trafficChart(labels, orders, avg) {
+    const w = 760, h = 250, pl = 44, pr = 54, pt = 16, pb = 32;
+    const maxO = Math.max(...orders, 1);
+    const maxA = Math.max(...avg, 1);
+    const n = Math.max(labels.length, 2);
+    const x = (i) => pl + (i * (w - pl - pr)) / (n - 1);
+    const yO = (v) => h - pb - (v / maxO) * (h - pt - pb);
+    const yA = (v) => h - pb - (v / maxA) * (h - pt - pb);
+    let grid = '';
+    for (let i = 0; i <= 4; i += 1) {
+      const gy = pt + ((h - pt - pb) * i) / 4;
+      grid += `<line x1="${pl}" y1="${gy}" x2="${w - pr}" y2="${gy}" stroke="#eef1f6" stroke-width="1"/>`;
+      grid += `<text x="${pl - 8}" y="${gy + 3.5}" text-anchor="end" fill="#98a2b3" font-size="10">${Math.round(maxO * (1 - i / 4))}</text>`;
+      grid += `<text x="${w - pr + 8}" y="${gy + 3.5}" fill="#98a2b3" font-size="10">${compact(maxA * (1 - i / 4))}</text>`;
+    }
+    const slot = (w - pl - pr) / Math.max(n - 1, 1);
+    const bw = Math.max(5, Math.min(30, slot * 0.46));
+    const bars = orders.map((v, i) => {
+      const bx = x(i) - bw / 2;
+      const by = yO(v);
+      return `<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, h - pb - by).toFixed(1)}" rx="3" fill="#c7d2fe"><title>${esc(labels[i])} 客流量：${v} 单</title></rect>`;
+    }).join('');
+    const pts = avg.map((v, i) => [x(i), yA(v)]);
+    const poly = pts.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+    const dots = pts.map((p, i) => `<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="#fff" stroke="#f59e0b" stroke-width="2"><title>${esc(labels[i])} 客单价：${money(avg[i])}</title></circle>`).join('');
+    const labelStep = Math.max(1, Math.ceil(labels.length / 8));
+    const xLabels = labels.map((l, i) => (i % labelStep === 0 || i === labels.length - 1)
+      ? `<text x="${x(i)}" y="${h - 10}" text-anchor="middle" fill="#98a2b3" font-size="10">${esc(l)}</text>` : '').join('');
+    return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="客单价与客流量趋势">${grid}${bars}
+      <polyline points="${poly}" fill="none" stroke="#f59e0b" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>${dots}${xLabels}</svg>`;
+  }
+
   const PAY_COLORS = ['#4f46e5', '#06b6d4', '#f59e0b', '#10b981', '#94a3b8', '#ec4899'];
 
   function donutChart(payments) {
@@ -588,30 +641,50 @@
   function renderDashboardData(data) {
     const body = document.getElementById('dashBody');
     const payments = data.payments || [];
-    const ranking = data.ranking || { title: '排行', items: [] };
-    const maxRank = Math.max(...ranking.items.map((i) => i.value), 1);
+    const ranking = data.ranking || { title: '排行', items: [], metric: 'amount' };
+    const traffic = data.traffic || { labels: [], orders: [], avg: [] };
+    const metric = ranking.metric || 'amount';
+    const valOf = (it) => (metric === 'qty' ? it.qty : it.amount);
+    const maxRank = Math.max(...ranking.items.map(valOf), 1);
+    const dimBtn = (dim, label) => `<button type="button" data-dim="${dim}" class="${state.rankDim === dim ? 'active' : ''}">${label}</button>`;
+    const metricBtn = (m, label) => `<button type="button" data-metric="${m}" class="${state.rankMetric === m ? 'active' : ''}">${label}</button>`;
     body.innerHTML = `
       <div class="kpi-grid">${data.kpis.map(kpiCard).join('')}</div>
       <div class="chart-grid">
         <div class="panel"><div class="panel-head"><h3>${esc(data.trend.title)}</h3><span class="sub">单位：元</span></div>
           <div class="chart-wrap">${lineChart(data.trend.labels, data.trend.values)}</div></div>
-        <div class="panel"><div class="panel-head"><h3>付款方式占比</h3><span class="sub">按实收金额</span></div>
+        <div class="panel"><div class="panel-head"><h3>付款币种占比</h3><span class="sub">按实收金额</span></div>
           <div class="panel-body" style="padding:14px 16px">
             ${payments.length ? `<div style="display:flex;flex-direction:column;align-items:center;gap:12px">
               <div style="width:148px">${donutChart(payments)}</div><div style="width:100%">${paymentLegend(payments)}</div></div>`
               : '<div class="pos-cart-empty">所选周期暂无支付数据</div>'}</div></div>
       </div>
+      <div class="panel chart-full">
+        <div class="panel-head"><h3>客单价 / 客流量趋势</h3>
+          <span class="sub"><i class="legend-dot" style="background:#c7d2fe"></i>客流量（单）<i class="legend-dot" style="background:#f59e0b"></i>客单价（元）</span></div>
+        <div class="chart-wrap">${trafficChart(traffic.labels, traffic.orders, traffic.avg)}</div>
+      </div>
       <div class="two-col">
-        <div class="panel"><div class="panel-head"><h3>${esc(ranking.title)}</h3><span class="sub">TOP ${ranking.items.length}</span></div>
+        <div class="panel"><div class="panel-head"><h3>${esc(ranking.title)}</h3>
+            <div class="rank-tools"><div class="mini-seg" data-rank-dim>${dimBtn('category', '分类')}${dimBtn('product', '商品')}</div>
+              <div class="mini-seg" data-rank-metric>${metricBtn('amount', '金额')}${metricBtn('qty', '数量')}</div></div></div>
           <div class="rank-list">${ranking.items.length ? ranking.items.map((it, i) => `
             <div class="rank-row"><span class="rank-no">${i + 1}</span>
-              <span class="rank-name">${esc(it.name)}<span class="rank-sub">${esc(it.sub)}</span></span>
-              <span class="rank-bar"><i style="width:${Math.max(6, Math.round(it.value / maxRank * 100))}%"></i></span>
-              <span class="rank-val">${money(it.value)}</span></div>`).join('') : '<div class="pos-cart-empty">暂无销售排行数据</div>'}</div></div>
+              <span class="rank-name">${esc(it.name)}<span class="rank-sub">${metric === 'qty' ? money(it.amount) : `${num(it.qty)} 件`}</span></span>
+              <span class="rank-bar"><i style="width:${Math.max(6, Math.round(valOf(it) / maxRank * 100))}%"></i></span>
+              <span class="rank-val">${metric === 'qty' ? `${num(it.qty)} 件` : money(it.amount)}</span></div>`).join('') : '<div class="pos-cart-empty">暂无销售排行数据</div>'}</div></div>
         <div class="panel"><div class="panel-head"><h3>异常 / 待办提醒</h3><span class="sub">${data.todos.length} 项</span></div>
           <div class="todo-list">${data.todos.map((t) => `<div class="todo-row"><span class="todo-dot ${esc(t.level)}"></span>
             <div><div class="todo-title">${esc(t.title)}</div><div class="todo-tag">${esc(t.tag)}</div></div></div>`).join('')}</div></div>
       </div>`;
+    body.querySelectorAll('.rank-tools [data-dim]').forEach((b) => b.addEventListener('click', () => {
+      state.rankDim = b.dataset.dim;
+      loadDashboard();
+    }));
+    body.querySelectorAll('.rank-tools [data-metric]').forEach((b) => b.addEventListener('click', () => {
+      state.rankMetric = b.dataset.metric;
+      loadDashboard();
+    }));
   }
 
   function bindScopeCheck() {
