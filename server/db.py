@@ -845,8 +845,11 @@ def update_area(tenant_no, area_id, parent_id, code, name, remark=""):
 def delete_area(tenant_no, area_id):
     conn = connect(tenant_db_path(tenant_no))
     try:
-        if not conn.execute("SELECT 1 FROM sys_area WHERE id=?", (area_id,)).fetchone():
+        row = conn.execute("SELECT area_code FROM sys_area WHERE id=?", (area_id,)).fetchone()
+        if not row:
             raise ValueError("区域不存在")
+        if row["area_code"] == "DEFAULT":
+            raise ValueError("默认区域不可删除")
         if conn.execute("SELECT COUNT(*) c FROM sys_area WHERE parent_id=?", (area_id,)).fetchone()["c"]:
             raise ValueError("该区域存在下级区域，请先删除下级区域")
         stores_in_use = conn.execute("SELECT COUNT(*) c FROM sys_store WHERE area_id=?", (area_id,)).fetchone()["c"]
