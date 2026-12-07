@@ -94,6 +94,12 @@ CREATE TABLE IF NOT EXISTS sys_user (
   phone TEXT DEFAULT '', user_type INTEGER DEFAULT 3, role_code TEXT NOT NULL, status INTEGER DEFAULT 1,
   last_login_at TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS sys_area (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, parent_id INTEGER NOT NULL DEFAULT 0,
+  area_code TEXT NOT NULL, area_name TEXT NOT NULL, remark TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_area_code ON sys_area(area_code);
 CREATE TABLE IF NOT EXISTS sys_role (
   role_code TEXT PRIMARY KEY, role_name TEXT NOT NULL, data_scope TEXT NOT NULL, client_type INTEGER NOT NULL
 );
@@ -203,6 +209,16 @@ def init():
     p.close()
     if not get_tenant("demo"):
         create_tenant("demo", "悦邻便利", "陈悦", "13800001234", "便利店", "PRO", "hq", "Hq@123456", "人民路店")
+    p = connect(PLATFORM_DB)
+    tenant_nos = [r["tenant_no"] for r in p.execute("SELECT tenant_no FROM sys_tenant")]
+    p.close()
+    for tno in tenant_nos:
+        conn = connect(tenant_db_path(tno))
+        conn.executescript(TENANT_SCHEMA)
+        _apply_tenant_seed(conn)
+        ensure_default_area(conn)
+        conn.commit()
+        conn.close()
 
 
 def get_tenant(tenant_no: str):
@@ -263,27 +279,44 @@ def create_tenant(tenant_no, tenant_name, contact_name, contact_phone, industry,
     return tenant_id
 
 
+def _apply_tenant_seed(conn):
+    seed = json.loads(MENU_SEED.read_text(encoding="utf-8"))
+    client_map = {"hq": 1, "store": 2, "platform": 0}
+    menus = [m for m in seed["menus"] if m["client"] != "platform"]
+    for m in menus:
+        conn.execute("INSERT OR REPLACE INTO sys_permission(code,group_name,group_sort,name,route,client_type,sort_no) VALUES(?,?,?,?,?,?,?)",
+                     (m["code"], m["group"], m["group_sort"], m["name"], m["route"], client_map[m["client"]], m["sort"]))
+        for role, acc in m["roles"].items():
+            conn.execute("INSERT OR REPLACE INTO sys_role_permission(role_code,permission_code,access) VALUES(?,?,?)",
+                         (role, m["code"], acc))
+    codes = [m["code"] for m in menus]
+    ph = ",".join("?" * len(codes))
+    conn.execute(f"DELETE FROM sys_permission WHERE code NOT IN ({ph})", codes)
+    conn.execute(f"DELETE FROM sys_role_permission WHERE permission_code NOT IN ({ph})", codes)
+    for b in seed["buttons"]:
+        conn.execute("INSERT OR REPLACE INTO sys_button(code,page_code,name) VALUES(?,?,?)", (b["code"], b["page_code"], b["name"]))
+        for role in b["roles"]:
+            if role != "PLATFORM_ADMIN":
+                conn.execute("INSERT OR REPLACE INTO sys_role_button(role_code,button_code) VALUES(?,?)", (role, b["code"]))
+    bcodes = [b["code"] for b in seed["buttons"]]
+    ph2 = ",".join("?" * len(bcodes))
+    conn.execute(f"DELETE FROM sys_button WHERE code NOT IN ({ph2})", bcodes)
+    conn.execute(f"DELETE FROM sys_role_button WHERE button_code NOT IN ({ph2})", bcodes)
+
+
+def ensure_default_area(conn):
+    if conn.execute("SELECT COUNT(*) c FROM sys_area").fetchone()["c"] == 0:
+        conn.execute("INSERT INTO sys_area(parent_id,area_code,area_name,remark) VALUES(0,'DEFAULT','默认区域','系统初始化创建')")
+
+
 def provision_tenant(tenant_id, tenant_no, tenant_name, admin_username, admin_password, first_store_name):
     conn = connect(tenant_db_path(tenant_no))
     conn.executescript(TENANT_SCHEMA)
     for code, meta in ROLES.items():
         conn.execute("INSERT OR REPLACE INTO sys_role(role_code,role_name,data_scope,client_type) VALUES(?,?,?,?)",
                      (code, meta["name"], meta["scope"], meta["client"]))
-    seed = json.loads(MENU_SEED.read_text(encoding="utf-8"))
-    client_map = {"hq": 1, "store": 2, "platform": 0}
-    for m in seed["menus"]:
-        if m["client"] == "platform":
-            continue
-        conn.execute("INSERT OR REPLACE INTO sys_permission(code,group_name,group_sort,name,route,client_type,sort_no) VALUES(?,?,?,?,?,?,?)",
-                     (m["code"], m["group"], m["group_sort"], m["name"], m["route"], client_map[m["client"]], m["sort"]))
-        for role, acc in m["roles"].items():
-            conn.execute("INSERT OR REPLACE INTO sys_role_permission(role_code,permission_code,access) VALUES(?,?,?)",
-                         (role, m["code"], acc))
-    for b in seed["buttons"]:
-        conn.execute("INSERT OR REPLACE INTO sys_button(code,page_code,name) VALUES(?,?,?)", (b["code"], b["page_code"], b["name"]))
-        for role in b["roles"]:
-            if role != "PLATFORM_ADMIN":
-                conn.execute("INSERT OR REPLACE INTO sys_role_button(role_code,button_code) VALUES(?,?)", (role, b["code"]))
+    _apply_tenant_seed(conn)
+    ensure_default_area(conn)
     names = [first_store_name or "旗舰店", f"{tenant_name}·二店", f"{tenant_name}·三店"]
     addresses = ["人民路 88 号", "解放大道 126 号", "滨江路 66 号"]
     stores = []
@@ -623,6 +656,116 @@ def platform_summary():
         {"label": "今日订单", "value": order_count, "unit": "单"},
         {"label": "门店总数", "value": sum(t["store_count"] for t in tenants), "unit": "家"},
     ], "tenants": tenants}
+
+
+def list_areas(tenant_no):
+    conn = connect(tenant_db_path(tenant_no))
+    rows = [dict(r) for r in conn.execute(
+        "SELECT id,parent_id,area_code,area_name,remark FROM sys_area ORDER BY area_code")]
+    conn.close()
+    return rows
+
+
+def _check_area_parent(conn, parent_id, exclude_id=0):
+    parent_id = int(parent_id or 0)
+    if parent_id == 0:
+        return
+    if not conn.execute("SELECT 1 FROM sys_area WHERE id=?", (parent_id,)).fetchone():
+        raise ValueError("上级区域不存在")
+    cursor, seen = parent_id, set()
+    while cursor and cursor not in seen:
+        if cursor == exclude_id:
+            raise ValueError("上级区域不能是自身或下级区域")
+        seen.add(cursor)
+        row = conn.execute("SELECT parent_id FROM sys_area WHERE id=?", (cursor,)).fetchone()
+        cursor = row["parent_id"] if row else 0
+
+
+def create_area(tenant_no, parent_id, code, name, remark=""):
+    code, name = (code or "").strip().upper(), (name or "").strip()
+    if not code or not name:
+        raise ValueError("区域编码和区域名称不能为空")
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        _check_area_parent(conn, parent_id)
+        if conn.execute("SELECT 1 FROM sys_area WHERE area_code=?", (code,)).fetchone():
+            raise ValueError(f"区域编码 {code} 已存在")
+        cur = conn.execute("INSERT INTO sys_area(parent_id,area_code,area_name,remark) VALUES(?,?,?,?)",
+                           (int(parent_id or 0), code, name, (remark or "").strip()))
+        conn.commit()
+        row = conn.execute("SELECT id,parent_id,area_code,area_name,remark FROM sys_area WHERE id=?",
+                           (cur.lastrowid,)).fetchone()
+        return dict(row)
+    finally:
+        conn.close()
+
+
+def update_area(tenant_no, area_id, parent_id, code, name, remark=""):
+    code, name = (code or "").strip().upper(), (name or "").strip()
+    if not code or not name:
+        raise ValueError("区域编码和区域名称不能为空")
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        if not conn.execute("SELECT 1 FROM sys_area WHERE id=?", (area_id,)).fetchone():
+            raise ValueError("区域不存在")
+        _check_area_parent(conn, parent_id, exclude_id=area_id)
+        if conn.execute("SELECT 1 FROM sys_area WHERE area_code=? AND id<>?", (code, area_id)).fetchone():
+            raise ValueError(f"区域编码 {code} 已存在")
+        conn.execute("UPDATE sys_area SET parent_id=?,area_code=?,area_name=?,remark=? WHERE id=?",
+                     (int(parent_id or 0), code, name, (remark or "").strip(), area_id))
+        conn.commit()
+        row = conn.execute("SELECT id,parent_id,area_code,area_name,remark FROM sys_area WHERE id=?",
+                           (area_id,)).fetchone()
+        return dict(row)
+    finally:
+        conn.close()
+
+
+def delete_area(tenant_no, area_id):
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        if not conn.execute("SELECT 1 FROM sys_area WHERE id=?", (area_id,)).fetchone():
+            raise ValueError("区域不存在")
+        if conn.execute("SELECT COUNT(*) c FROM sys_area WHERE parent_id=?", (area_id,)).fetchone()["c"]:
+            raise ValueError("该区域存在下级区域，请先删除下级区域")
+        conn.execute("DELETE FROM sys_area WHERE id=?", (area_id,))
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+
+
+def import_areas(tenant_no, parent_id, text):
+    lines = [ln.strip() for ln in (text or "").replace("；", "\n").splitlines() if ln.strip()]
+    if not lines:
+        raise ValueError("导入内容为空")
+    conn = connect(tenant_db_path(tenant_no))
+    created = skipped = 0
+    errors = []
+    try:
+        _check_area_parent(conn, parent_id)
+        for idx, line in enumerate(lines, 1):
+            if line.startswith("#"):
+                continue
+            parts = [p.strip() for p in re.split(r"[,，\t]", line)]
+            if parts[0] in ("区域编码", "编码"):
+                continue
+            code = parts[0].upper()
+            name = parts[1] if len(parts) > 1 else ""
+            remark = parts[2] if len(parts) > 2 else ""
+            if not code or not name:
+                errors.append(f"第 {idx} 行：编码或名称为空")
+                continue
+            if conn.execute("SELECT 1 FROM sys_area WHERE area_code=?", (code,)).fetchone():
+                skipped += 1
+                continue
+            conn.execute("INSERT INTO sys_area(parent_id,area_code,area_name,remark) VALUES(?,?,?,?)",
+                         (int(parent_id or 0), code, name, remark))
+            created += 1
+        conn.commit()
+        return {"created": created, "skipped": skipped, "errors": errors}
+    finally:
+        conn.close()
 
 
 def role_menu_access(tenant_no, role_code, permission_code):

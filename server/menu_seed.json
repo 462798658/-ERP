@@ -2700,6 +2700,38 @@
       ]
     },
     {
+      "name": "新增区域",
+      "code": "basedata:store:area:add",
+      "page_code": "basedata:store:area",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "编辑区域",
+      "code": "basedata:store:area:edit",
+      "page_code": "basedata:store:area",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "删除区域",
+      "code": "basedata:store:area:delete",
+      "page_code": "basedata:store:area",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "批量导入区域",
+      "code": "basedata:store:area:import",
+      "page_code": "basedata:store:area",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
       "name": "新增促销计划",
       "code": "retail:promo:plan:add",
       "page_code": "retail:promo:plan",

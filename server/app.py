@@ -2,6 +2,7 @@
 import json
 import mimetypes
 import os
+import re
 import sys
 import threading
 import traceback
@@ -208,6 +209,74 @@ def handle(method, path, query, body, headers, ip):
         platform_ctx(headers)
         return 200, {"tenants": db.list_tenants()}
 
+    if path == "/api/basedata/areas" and method == "GET":
+        payload, tenant = tenant_ctx(headers)
+        if not db.role_menu_access(tenant["tenant_no"], payload["role"], "basedata:store:area"):
+            raise ApiError(403, "当前角色无区域管理菜单权限")
+        return 200, {"areas": db.list_areas(tenant["tenant_no"])}
+
+    if path == "/api/basedata/areas" and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:store:area"):
+            raise ApiError(403, "当前角色无区域管理菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:store:area:add"):
+            raise ApiError(403, "按钮权限校验未通过：无新增区域权限")
+        data = json_body(body)
+        try:
+            area = db.create_area(tenant_no, data.get("parentId") or 0, data.get("areaCode"),
+                                  data.get("areaName"), data.get("remark", ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+               "AREA_CREATED", f"[{area['area_code']}]{area['area_name']}", ip)
+        return 200, {"area": area}
+
+    if path == "/api/basedata/areas/import" and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:store:area"):
+            raise ApiError(403, "当前角色无区域管理菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:store:area:import"):
+            raise ApiError(403, "按钮权限校验未通过：无批量导入区域权限")
+        data = json_body(body)
+        try:
+            result = db.import_areas(tenant_no, data.get("parentId") or 0, data.get("text", ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+               "AREA_IMPORTED", f"新增 {result['created']}，跳过 {result['skipped']}，异常 {len(result['errors'])}", ip)
+        return 200, result
+
+    area_match = re.match(r"^/api/basedata/areas/(\d+)$", path)
+    if area_match and method in ("PUT", "DELETE"):
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:store:area"):
+            raise ApiError(403, "当前角色无区域管理菜单权限")
+        area_id = int(area_match.group(1))
+        if method == "PUT":
+            if not db.role_has_button(tenant_no, payload["role"], "basedata:store:area:edit"):
+                raise ApiError(403, "按钮权限校验未通过：无编辑区域权限")
+            data = json_body(body)
+            try:
+                area = db.update_area(tenant_no, area_id, data.get("parentId") or 0, data.get("areaCode"),
+                                      data.get("areaName"), data.get("remark", ""))
+            except ValueError as e:
+                raise ApiError(400, str(e))
+            db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+                   "AREA_UPDATED", f"[{area['area_code']}]{area['area_name']}", ip)
+            return 200, {"area": area}
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:store:area:delete"):
+            raise ApiError(403, "按钮权限校验未通过：无删除区域权限")
+        try:
+            db.delete_area(tenant_no, area_id)
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+               "AREA_DELETED", f"区域 #{area_id}", ip)
+        return 200, {"ok": True, "id": area_id}
+
     if path == "/api/demo/action" and method == "POST":
         payload = verify_token(bearer(headers))
         if not payload:
@@ -270,6 +339,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self._route("POST")
+
+    def do_PUT(self):
+        self._route("PUT")
+
+    def do_DELETE(self):
+        self._route("DELETE")
 
     def do_HEAD(self):
         self._route("GET")

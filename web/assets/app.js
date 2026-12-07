@@ -9,6 +9,7 @@
     groups: [], menuByRoute: new Map(), menuByCode: new Map(), buttonByPage: new Map(), dashboard: null,
     posCart: [], posCat: '全部',
   };
+  const areaView = { selected: 0, sortKey: 'code', sortDir: 'asc', collapsed: new Set(), areas: [] };
   const ROLE_META = {
     PLATFORM_ADMIN: '平台管理员', HQ_OPERATOR: '总部运营', STORE_MANAGER: '门店店长', CASHIER: '门店收银员',
   };
@@ -453,6 +454,7 @@
     if (path === '/platform/tenant') return renderTenantList(menu);
     if (path === '/platform/tenant/create') return renderTenantCreate(menu);
     if (path === '/store/pos') return renderPos(menu);
+    if (path === '/basedata/store/area') return renderAreaPage(menu);
     return renderPlaceholder(menu);
   }
 
@@ -720,6 +722,290 @@
       }
       box.innerHTML = lines.map((l) => `<div class="scope-line ${l.ok ? 'ok' : 'deny'}"><code>${l.ok ? 'PASS' : 'FAIL'}</code><span>${esc(l.text)}</span></div>`).join('');
     });
+  }
+
+  /* 门店区域 */
+  const areaHasBtn = (code) => (state.buttonByPage.get('basedata:store:area') || []).some((b) => b.code === code);
+
+  function areaChildren(parentId) {
+    return areaView.areas.filter((a) => Number(a.parent_id) === Number(parentId))
+      .sort((a, b) => String(a.area_code).localeCompare(String(b.area_code)));
+  }
+
+  function areaSubtree(selectedId) {
+    if (!selectedId) return areaView.areas.slice();
+    const out = [];
+    const walk = (id) => {
+      const node = areaView.areas.find((a) => a.id === id);
+      if (node) out.push(node);
+      areaChildren(id).forEach((c) => walk(c.id));
+    };
+    walk(selectedId);
+    return out;
+  }
+
+  function areaLabel(area) {
+    return `[${esc(area.area_code)}]${esc(area.area_name)}`;
+  }
+
+  async function renderAreaPage(menu) {
+    const content = document.getElementById('content');
+    content.innerHTML = `
+      <div class="page">
+        <div class="page-head">
+          <div><div class="eyebrow">${esc(menu.group_name)}</div><h1>区域划分</h1>
+            <p>维护门店所属区域；支持无限多级子区域，区域编码全局唯一，删除前需先清空下级区域。</p></div>
+          <div class="head-actions">
+            ${areaHasBtn('basedata:store:area:import') ? `<button class="btn btn-secondary" id="areaImport">${icon('archive')}批量导入</button>` : ''}
+            ${areaHasBtn('basedata:store:area:add') ? `<button class="btn btn-primary" id="areaAdd">${icon('plus')}新增区域</button>` : ''}
+          </div>
+        </div>
+        <div class="area-layout">
+          <aside class="panel area-tree">
+            <div class="panel-head"><h3>区域树</h3><span class="sub" id="areaTreeCount">加载中…</span></div>
+            <div class="area-tree-body" id="areaTree"><div class="loading-block"><div class="spinner"></div></div></div>
+          </aside>
+          <section class="panel area-list">
+            <div class="panel-head"><h3 id="areaListTitle">全部区域</h3><span class="sub" id="areaListSub"></span></div>
+            <div id="areaTableWrap"><div class="loading-block"><div class="spinner"></div>正在加载区域…</div></div>
+          </section>
+        </div>
+      </div>`;
+    document.getElementById('areaAdd')?.addEventListener('click', () => openAreaForm(null));
+    document.getElementById('areaImport')?.addEventListener('click', openAreaImport);
+    await loadAreas();
+  }
+
+  async function loadAreas() {
+    const tree = document.getElementById('areaTree');
+    try {
+      const data = await api('/api/basedata/areas');
+      areaView.areas = data.areas || [];
+      if (areaView.selected && !areaView.areas.some((a) => a.id === areaView.selected)) areaView.selected = 0;
+      renderAreaTree();
+      renderAreaTable();
+    } catch (err) {
+      if (tree) tree.innerHTML = `<div class="area-empty">${esc(err.message)}</div>`;
+      const wrap = document.getElementById('areaTableWrap');
+      if (wrap) wrap.innerHTML = `<div class="area-empty">${esc(err.message)}</div>`;
+    }
+  }
+
+  function renderAreaTree() {
+    const tree = document.getElementById('areaTree');
+    if (!tree) return;
+    const count = document.getElementById('areaTreeCount');
+    if (count) count.textContent = `${areaView.areas.length} 个区域`;
+    const countOf = (id) => {
+      let n = 0;
+      const walk = (pid) => { areaChildren(pid).forEach((c) => { n += 1; walk(c.id); }); };
+      walk(id);
+      return n;
+    };
+    const node = (a, depth) => {
+      const kids = areaChildren(a.id);
+      const collapsed = areaView.collapsed.has(a.id);
+      return `<div class="area-node">
+        <div class="area-node-row ${areaView.selected === a.id ? 'active' : ''}" data-area-id="${a.id}" style="padding-left:${10 + depth * 16}px">
+          ${kids.length ? `<button type="button" class="tree-caret ${collapsed ? '' : 'open'}" data-toggle="${a.id}">${icon('chevron')}</button>` : '<span class="tree-caret placeholder"></span>'}
+          <span class="tree-label">${areaLabel(a)}</span>
+          ${kids.length ? `<span class="tree-count">${countOf(a.id)}</span>` : ''}
+        </div>
+        ${kids.length && !collapsed ? `<div class="area-node-children">${kids.map((k) => node(k, depth + 1)).join('')}</div>` : ''}
+      </div>`;
+    };
+    tree.innerHTML = `<div class="area-node">
+      <div class="area-node-row ${areaView.selected === 0 ? 'active' : ''}" data-area-id="0" style="padding-left:10px">
+        <span class="tree-caret placeholder"></span><span class="tree-label">全部区域</span>
+        <span class="tree-count">${areaView.areas.length}</span>
+      </div>
+      <div class="area-node-children">${areaChildren(0).map((k) => node(k, 1)).join('')}</div>
+    </div>`;
+    tree.onclick = (e) => {
+      const caret = e.target.closest('[data-toggle]');
+      if (caret) {
+        e.stopPropagation();
+        const id = Number(caret.dataset.toggle);
+        if (areaView.collapsed.has(id)) areaView.collapsed.delete(id);
+        else areaView.collapsed.add(id);
+        renderAreaTree();
+        return;
+      }
+      const row = e.target.closest('[data-area-id]');
+      if (row) {
+        areaView.selected = Number(row.dataset.areaId);
+        renderAreaTree();
+        renderAreaTable();
+      }
+    };
+  }
+
+  function renderAreaTable() {
+    const wrap = document.getElementById('areaTableWrap');
+    if (!wrap) return;
+    const rows = areaSubtree(areaView.selected);
+    const key = areaView.sortKey;
+    const dir = areaView.sortDir === 'asc' ? 1 : -1;
+    rows.sort((a, b) => (key === 'code'
+      ? String(a.area_code).localeCompare(String(b.area_code))
+      : String(a.area_name).localeCompare(String(b.area_name), 'zh-CN')) * dir);
+    const current = areaView.areas.find((a) => a.id === areaView.selected);
+    const title = document.getElementById('areaListTitle');
+    if (title) title.textContent = current ? `[${current.area_code}]${current.area_name}` : '全部区域';
+    const sub = document.getElementById('areaListSub');
+    if (sub) sub.textContent = `共 ${rows.length} 条 · 按${key === 'code' ? '区域编码' : '区域名称'}${dir === 1 ? '正序' : '倒序'}`;
+    const arrow = (k) => (areaView.sortKey === k ? (areaView.sortDir === 'asc' ? ' ↑' : ' ↓') : '');
+    const canEdit = areaHasBtn('basedata:store:area:edit');
+    const canDelete = areaHasBtn('basedata:store:area:delete');
+    wrap.innerHTML = `<div class="table-wrap"><table class="data area-table">
+      <thead><tr><th style="width:64px">序号</th>
+        <th class="sortable" data-sort="code">区域编码${arrow('code')}</th>
+        <th class="sortable" data-sort="name">区域名称${arrow('name')}</th>
+        <th>备注</th>${canEdit || canDelete ? '<th class="t-right">操作</th>' : ''}</tr></thead>
+      <tbody>${rows.length ? rows.map((a, i) => `<tr>
+        <td class="t-num">${i + 1}</td><td class="t-strong">${esc(a.area_code)}</td>
+        <td>${esc(a.area_name)}</td><td>${esc(a.remark || '-')}</td>
+        ${canEdit || canDelete ? `<td class="t-right">${canEdit ? `<button class="link-btn" data-edit="${a.id}">编辑</button>` : ''}${canDelete ? `<button class="link-btn danger" data-del="${a.id}">删除</button>` : ''}</td>` : ''}
+      </tr>`).join('') : `<tr><td colspan="${canEdit || canDelete ? 5 : 4}"><div class="pos-cart-empty">该区域下暂无数据</div></td></tr>`}</tbody>
+    </table></div>`;
+    wrap.querySelectorAll('[data-sort]').forEach((th) => th.addEventListener('click', () => {
+      const k = th.dataset.sort;
+      if (areaView.sortKey === k) areaView.sortDir = areaView.sortDir === 'asc' ? 'desc' : 'asc';
+      else { areaView.sortKey = k; areaView.sortDir = 'asc'; }
+      renderAreaTable();
+    }));
+    wrap.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => openAreaForm(Number(b.dataset.edit))));
+    wrap.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => deleteArea(Number(b.dataset.del))));
+  }
+
+  function areaParentOptions(excludeId = 0) {
+    const blocked = new Set();
+    if (excludeId) {
+      const walk = (id) => {
+        blocked.add(id);
+        areaChildren(id).forEach((c) => walk(c.id));
+      };
+      walk(excludeId);
+    }
+    const depthOf = (a) => {
+      let d = 0, cur = a;
+      while (cur && cur.parent_id && d < 20) {
+        cur = areaView.areas.find((x) => x.id === Number(cur.parent_id));
+        d += 1;
+      }
+      return d;
+    };
+    const opts = ['<option value="0">全部区域（根节点）</option>'];
+    areaView.areas.filter((a) => !blocked.has(a.id))
+      .slice().sort((a, b) => String(a.area_code).localeCompare(String(b.area_code)))
+      .forEach((a) => { opts.push(`<option value="${a.id}">${'　'.repeat(depthOf(a))}${areaLabel(a)}</option>`); });
+    return opts.join('');
+  }
+
+  function openModal(inner) {
+    const mask = document.createElement('div');
+    mask.className = 'modal-mask';
+    mask.innerHTML = `<div class="modal">${inner}</div>`;
+    document.body.appendChild(mask);
+    const close = () => mask.remove();
+    mask.addEventListener('click', (e) => { if (e.target === mask) close(); });
+    mask.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', close));
+    return { mask, close };
+  }
+
+  function openAreaForm(areaId) {
+    const area = areaId ? areaView.areas.find((a) => a.id === areaId) : null;
+    const { mask, close } = openModal(`
+      <div class="modal-head"><h3>${area ? '编辑区域' : '新增区域'}</h3><button type="button" class="modal-x" data-close>×</button></div>
+      <form id="areaForm" autocomplete="off">
+        <div class="modal-body">
+          <div class="form-error" id="areaFormError"></div>
+          <div class="field"><label>上级区域</label><select class="input" name="parentId">${areaParentOptions(area ? area.id : 0)}</select></div>
+          <div class="field"><label>区域编码</label><input class="input" name="areaCode" placeholder="如 A01，全局唯一" value="${area ? esc(area.area_code) : ''}" required></div>
+          <div class="field"><label>区域名称</label><input class="input" name="areaName" placeholder="如 华东一区" value="${area ? esc(area.area_name) : ''}" required></div>
+          <div class="field"><label>备注</label><textarea class="input" name="remark" rows="3" placeholder="选填">${area ? esc(area.remark || '') : ''}</textarea></div>
+        </div>
+        <div class="modal-foot"><button type="button" class="btn btn-secondary" data-close>取消</button>
+          <button type="submit" class="btn btn-primary">${area ? '保存' : '创建'}</button></div>
+      </form>`);
+    const form = mask.querySelector('#areaForm');
+    const parentSel = form.querySelector('[name="parentId"]');
+    parentSel.value = String(area ? area.parent_id : areaView.selected || 0);
+    if (![...parentSel.options].some((o) => o.value === parentSel.value)) parentSel.value = '0';
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const payload = { parentId: Number(fd.get('parentId')), areaCode: fd.get('areaCode'), areaName: fd.get('areaName'), remark: fd.get('remark') };
+      const errBox = mask.querySelector('#areaFormError');
+      const btn = form.querySelector('button[type="submit"]');
+      btn.disabled = true;
+      errBox.classList.remove('show');
+      try {
+        if (area) await api(`/api/basedata/areas/${area.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+        else await api('/api/basedata/areas', { method: 'POST', body: JSON.stringify(payload) });
+        close();
+        toast(area ? '区域已更新' : '区域已创建');
+        await loadAreas();
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.classList.add('show');
+        btn.disabled = false;
+      }
+    });
+  }
+
+  function openAreaImport() {
+    const { mask, close } = openModal(`
+      <div class="modal-head"><h3>批量导入区域</h3><button type="button" class="modal-x" data-close>×</button></div>
+      <form id="areaImportForm" autocomplete="off">
+        <div class="modal-body">
+          <div class="form-error" id="areaImportError"></div>
+          <div class="field"><label>上级区域</label><select class="input" name="parentId">${areaParentOptions(0)}</select></div>
+          <div class="field"><label>导入内容</label>
+            <textarea class="input" name="text" rows="7" placeholder="每行一条：区域编码,区域名称,备注&#10;例如：A01,华东一区,负责上海与江苏"></textarea>
+            <div class="hint">支持逗号或制表符分隔；编码重复的行会自动跳过。</div></div>
+        </div>
+        <div class="modal-foot"><button type="button" class="btn btn-secondary" data-close>取消</button>
+          <button type="submit" class="btn btn-primary">开始导入</button></div>
+      </form>`);
+    const form = mask.querySelector('#areaImportForm');
+    form.querySelector('[name="parentId"]').value = String(areaView.selected || 0);
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const errBox = mask.querySelector('#areaImportError');
+      const btn = form.querySelector('button[type="submit"]');
+      btn.disabled = true;
+      errBox.classList.remove('show');
+      try {
+        const result = await api('/api/basedata/areas/import', {
+          method: 'POST',
+          body: JSON.stringify({ parentId: Number(fd.get('parentId')), text: fd.get('text') }),
+        });
+        close();
+        toast(`导入完成：新增 ${result.created} 条，跳过 ${result.skipped} 条`);
+        if (result.errors && result.errors.length) toast(`${result.errors.length} 行存在异常：${result.errors[0]}`, 'error');
+        await loadAreas();
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.classList.add('show');
+        btn.disabled = false;
+      }
+    });
+  }
+
+  async function deleteArea(id) {
+    const area = areaView.areas.find((a) => a.id === id);
+    if (!area) return;
+    if (!window.confirm(`确认删除区域「[${area.area_code}]${area.area_name}」？存在下级区域时无法删除。`)) return;
+    try {
+      await api(`/api/basedata/areas/${id}`, { method: 'DELETE' });
+      toast('区域已删除');
+      if (areaView.selected === id) areaView.selected = 0;
+      await loadAreas();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
   }
 
   /* placeholder */
