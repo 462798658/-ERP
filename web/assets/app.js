@@ -1037,15 +1037,20 @@
     const isHq = s && s.store_type === 0 && s.parent_id === 0;
     const storeType = s ? Number(s.store_type) : 1;
     const parentId = s ? s.parent_id : (storeView.view === 'store' ? storeView.selected || 0 : 0);
-    const parent = storeView.stores.find((x) => x.id === parentId);
-    const parentCode = parent ? storeTypeOf(parent.store_type).code : 'ROOT';
-    const allowedCodes = STORE_CREATE_RULES[parentCode] || [];
-    const allowedTypes = STORE_TYPES.filter((t) => allowedCodes.includes(t.code));
+    const parentCodeOf = (pid) => {
+      const p = storeView.stores.find((x) => x.id === Number(pid));
+      return p ? storeTypeOf(p.store_type).code : 'HQ';
+    };
+    const typeOptionsFor = (pcode, selected) => {
+      const allowedCodes = STORE_CREATE_RULES[pcode] || [];
+      const allowedTypes = STORE_TYPES.filter((t) => allowedCodes.includes(t.code));
+      return allowedTypes.length
+        ? allowedTypes.map((t) => `<option value="${t.n}" ${selected === t.n ? 'selected' : ''}>${t.label}</option>`).join('')
+        : '<option value="">无可创建类型</option>';
+    };
     const typeOpts = isHq
       ? `<option value="0">总部（根节点，仅展示）</option>`
-      : allowedTypes.length
-        ? allowedTypes.map((t) => `<option value="${t.n}" ${storeType === t.n ? 'selected' : ''}>${t.label}</option>`).join('')
-        : `<option value="${storeType}">${esc(storeTypeOf(storeType).label)}</option>`;
+      : typeOptionsFor(parentCodeOf(parentId), storeType);
     const areaOpts = ['<option value="0">默认区域</option>']
       .concat(storeView.areas.filter((a) => a.id !== (s ? s.id : -1)).map((a) => `<option value="${a.id}" ${s && Number(s.area_id) === a.id ? 'selected' : ''}>${esc(a.area_name)}</option>`)).join('');
     const parentOpts = ['<option value="0">根节点（总部）</option>']
@@ -1085,6 +1090,13 @@
           <button type="submit" class="btn btn-primary">${s ? '保存' : '创建'}</button></div>
       </form>`);
     const form = mask.querySelector('#storeForm');
+    if (!isHq) {
+      const parentSel = form.querySelector('[name="parentId"]');
+      const typeSel = form.querySelector('[name="storeType"]');
+      parentSel?.addEventListener('change', () => {
+        typeSel.innerHTML = typeOptionsFor(parentCodeOf(parentSel.value), Number(typeSel.value));
+      });
+    }
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(form);
