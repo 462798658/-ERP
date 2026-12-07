@@ -2692,6 +2692,78 @@
       ]
     },
     {
+      "name": "编辑门店",
+      "code": "basedata:store:list:edit",
+      "page_code": "basedata:store:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "删除门店",
+      "code": "basedata:store:list:delete",
+      "page_code": "basedata:store:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "批量导入门店",
+      "code": "basedata:store:list:import",
+      "page_code": "basedata:store:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "门店详情",
+      "code": "basedata:store:list:detail",
+      "page_code": "basedata:store:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "门店类型配置",
+      "code": "basedata:store:list:type_config",
+      "page_code": "basedata:store:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "新增区域",
+      "code": "basedata:store:area:add",
+      "page_code": "basedata:store:area",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "编辑区域",
+      "code": "basedata:store:area:edit",
+      "page_code": "basedata:store:area",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "删除区域",
+      "code": "basedata:store:area:delete",
+      "page_code": "basedata:store:area",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "批量导入区域",
+      "code": "basedata:store:area:import",
+      "page_code": "basedata:store:area",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
       "name": "编辑门店价格",
       "code": "basedata:store:price:edit",
       "page_code": "basedata:store:price",

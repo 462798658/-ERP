@@ -88,6 +88,12 @@ CREATE TABLE IF NOT EXISTS sys_store (
   contact_name TEXT DEFAULT '', contact_phone TEXT DEFAULT '', store_type INTEGER DEFAULT 1,
   allow_negative_stock INTEGER DEFAULT 1, status INTEGER DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS sys_area (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, parent_id INTEGER NOT NULL DEFAULT 0,
+  area_code TEXT NOT NULL, area_name TEXT NOT NULL, remark TEXT DEFAULT '',
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_area_code ON sys_area(area_code);
 CREATE TABLE IF NOT EXISTS sys_user (
   id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL, store_id INTEGER DEFAULT 0,
   username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, real_name TEXT DEFAULT '',
@@ -203,6 +209,23 @@ def init():
     p.close()
     if not get_tenant("demo"):
         create_tenant("demo", "悦邻便利", "陈悦", "13800001234", "便利店", "PRO", "hq", "Hq@123456", "人民路店")
+    # 幂等升级历史租户库：补齐字段、默认总部、默认区域、菜单种子
+    p = connect(PLATFORM_DB)
+    tenant_nos = [r["tenant_no"] for r in p.execute("SELECT tenant_no FROM sys_tenant")]
+    p.close()
+    for tno in tenant_nos:
+        conn = connect(tenant_db_path(tno))
+        conn.executescript(TENANT_SCHEMA)
+        _ensure_store_columns(conn)
+        _apply_tenant_seed(conn)
+        ensure_default_area(conn)
+        p2 = connect(PLATFORM_DB)
+        tid_row = p2.execute("SELECT id FROM sys_tenant WHERE tenant_no=?", (tno,)).fetchone()
+        p2.close()
+        if tid_row:
+            ensure_default_hq(conn, tid_row["id"])
+        conn.commit()
+        conn.close()
 
 
 def get_tenant(tenant_no: str):
@@ -266,6 +289,7 @@ def create_tenant(tenant_no, tenant_name, contact_name, contact_phone, industry,
 def provision_tenant(tenant_id, tenant_no, tenant_name, admin_username, admin_password, first_store_name):
     conn = connect(tenant_db_path(tenant_no))
     conn.executescript(TENANT_SCHEMA)
+    _ensure_store_columns(conn)
     for code, meta in ROLES.items():
         conn.execute("INSERT OR REPLACE INTO sys_role(role_code,role_name,data_scope,client_type) VALUES(?,?,?,?)",
                      (code, meta["name"], meta["scope"], meta["client"]))
@@ -286,13 +310,20 @@ def provision_tenant(tenant_id, tenant_no, tenant_name, admin_username, admin_pa
                 conn.execute("INSERT OR REPLACE INTO sys_role_button(role_code,button_code) VALUES(?,?)", (role, b["code"]))
     names = [first_store_name or "旗舰店", f"{tenant_name}·二店", f"{tenant_name}·三店"]
     addresses = ["人民路 88 号", "解放大道 126 号", "滨江路 66 号"]
-    stores = []
+    hq = ensure_default_hq(conn, tenant_id)
+    stores = [hq["id"]]
+    parent_id = hq["id"]
     for i in range(3):
-        cur = conn.execute("""INSERT INTO sys_store(tenant_id,store_no,store_name,area_name,address,
-            contact_name,contact_phone,store_type,allow_negative_stock,status) VALUES(?,?,?,?,?,?,?,?,?,1)""",
-                           (tenant_id, f"S{i+1:03d}", names[i], "华东大区", addresses[i],
-                            ["王店长", "刘店长", "周店长"][i], f"1390000{1000+i}", 1, 1))
+        store_type = 1 if i == 0 else (3 if i == 1 else 1)  # 首店自营，二店区域中心，三店自营
+        cur = conn.execute("""INSERT INTO sys_store(tenant_id,parent_id,area_id,store_no,store_name,store_type,
+            area_name,address,contact_name,contact_phone,creator,allow_negative_stock,status,member_mode,customer_mode,supplier_mode,
+            customer_settle_mode,supplier_settle_mode,product_mode) VALUES(?,?,0,?,?,?,?,?,?,?,'系统',1,1,'HQ','SHARED','SHARED','HQ','HQ','HQ')""",
+                           (tenant_id, parent_id, f"S{i+1:03d}", names[i], store_type, "DEFAULT", addresses[i],
+                            ["王店长", "刘店长", "周店长"][i], f"1390000{1000+i}"))
         stores.append(cur.lastrowid)
+        if i == 0:  # 首店为自营，后续门店挂在首店下（模拟区域中心挂在自营之下不对，改成都挂 HQ）
+            pass
+        parent_id = hq["id"]  # 都挂在 HQ 下，避免层级混乱
     users = [
         (0, admin_username, admin_password, "总部管理员", 2, "HQ_OPERATOR", "13700000001"),
         (stores[0], "manager01", "Manager@123", "王店长", 3, "STORE_MANAGER", "13700000002"),
@@ -305,6 +336,94 @@ def provision_tenant(tenant_id, tenant_no, tenant_name, admin_username, admin_pa
     seed_business_data(conn, tenant_id, stores)
     conn.commit()
     conn.close()
+
+
+STORE_TYPES = [
+    (0, "HQ", "总部"), (1, "SELF", "自营店"), (2, "FRANCHISE", "加盟店"),
+    (3, "REGION", "区域中心"), (4, "DC", "配送中心"), (5, "WH", "仓库"),
+]
+# 固定顺序：(number, code, label)
+# STORE_TYPE_CODE_MAP = {code: (number, label)}
+# STORE_TYPE_NAME_MAP = {number: (code, label)}
+STORE_TYPE_CODE_MAP = {c: (n, lbl) for n, c, lbl in STORE_TYPES}
+STORE_TYPE_NAME_MAP = {n: (c, lbl) for n, c, lbl in STORE_TYPES}
+
+# 层级创建权限：父类型 → 可创建的子类型列表（子类型 code）
+STORE_CREATE_RULES = {
+    "HQ": {"SELF", "FRANCHISE", "REGION", "DC", "WH"},
+    "SELF": {"WH"},
+    "FRANCHISE": {"WH"},
+    "REGION": {"SELF", "FRANCHISE", "DC", "WH"},
+    "DC": {"SELF", "WH"},
+    "WH": set(),
+}
+
+# 仓库兜底规则：仓库只能作为下级，挂在这几个父类型下
+WH_ALLOWED_PARENTS = {"HQ", "SELF", "FRANCHISE", "REGION", "DC"}
+
+
+def _ensure_store_columns(conn):
+    """幂等补齐 sys_store 的新字段，支持历史数据增量升级。"""
+    cols = {r[1]: r[2] for r in conn.execute("PRAGMA table_info(sys_store)").fetchall()}
+    for col, ddl in [
+        ("parent_id", "INTEGER DEFAULT 0"),
+        ("area_id", "INTEGER DEFAULT 0"),
+        ("creator", "TEXT DEFAULT ''"),
+        ("latitude", "REAL DEFAULT 0"),
+        ("longitude", "REAL DEFAULT 0"),
+        ("ship_store_id", "INTEGER DEFAULT 0"),
+        ("member_mode", "TEXT DEFAULT 'HQ'"),
+        ("customer_mode", "TEXT DEFAULT 'SHARED'"),
+        ("supplier_mode", "TEXT DEFAULT 'SHARED'"),
+        ("customer_settle_mode", "TEXT DEFAULT 'HQ'"),
+        ("supplier_settle_mode", "TEXT DEFAULT 'HQ'"),
+        ("product_mode", "TEXT DEFAULT 'HQ'"),
+    ]:
+        if col not in cols:
+            conn.execute(f"ALTER TABLE sys_store ADD COLUMN {col} {ddl}")
+    conn.commit()
+
+
+def _apply_tenant_seed(conn):
+    seed = json.loads(MENU_SEED.read_text(encoding="utf-8"))
+    client_map = {"hq": 1, "store": 2, "platform": 0}
+    menus = [m for m in seed["menus"] if m["client"] != "platform"]
+    for m in menus:
+        conn.execute("INSERT OR REPLACE INTO sys_permission(code,group_name,group_sort,name,route,client_type,sort_no) VALUES(?,?,?,?,?,?,?)",
+                     (m["code"], m["group"], m["group_sort"], m["name"], m["route"], client_map[m["client"]], m["sort"]))
+        for role, acc in m["roles"].items():
+            conn.execute("INSERT OR REPLACE INTO sys_role_permission(role_code,permission_code,access) VALUES(?,?,?)",
+                         (role, m["code"], acc))
+    codes = [m["code"] for m in menus]
+    ph = ",".join("?" * len(codes))
+    conn.execute(f"DELETE FROM sys_permission WHERE code NOT IN ({ph})", codes)
+    conn.execute(f"DELETE FROM sys_role_permission WHERE permission_code NOT IN ({ph})", codes)
+    for b in seed["buttons"]:
+        conn.execute("INSERT OR REPLACE INTO sys_button(code,page_code,name) VALUES(?,?,?)", (b["code"], b["page_code"], b["name"]))
+        for role in b["roles"]:
+            if role != "PLATFORM_ADMIN":
+                conn.execute("INSERT OR REPLACE INTO sys_role_button(role_code,button_code) VALUES(?,?)", (role, b["code"]))
+    bcodes = [b["code"] for b in seed["buttons"]]
+    ph2 = ",".join("?" * len(bcodes))
+    conn.execute(f"DELETE FROM sys_button WHERE code NOT IN ({ph2})", bcodes)
+    conn.execute(f"DELETE FROM sys_role_button WHERE button_code NOT IN ({ph2})", bcodes)
+
+
+def ensure_default_hq(conn, tenant_id):
+    """确保租户有且仅有一个根节点「总部」门店。"""
+    hq = conn.execute("SELECT * FROM sys_store WHERE parent_id=0 AND store_type=0").fetchone()
+    if hq:
+        if hq["store_no"] != "HQ000":
+            conn.execute("UPDATE sys_store SET store_no='HQ000', store_name=COALESCE(NULLIF(store_name,''),'总部'), contact_name=COALESCE(NULLIF(contact_name,''),'总部管理员'), status=1 WHERE id=?", (hq["id"],))
+            conn.commit()
+        return dict(hq)
+    cur = conn.execute("""INSERT INTO sys_store(tenant_id,parent_id,area_id,store_no,store_name,store_type,
+        area_name,creator,contact_name,contact_phone,status,member_mode,customer_mode,supplier_mode,
+        customer_settle_mode,supplier_settle_mode,product_mode) VALUES(?,?,?,?,?,?,?,?,?,?,1,'HQ','SHARED','SHARED','HQ','HQ','HQ')""",
+                       (tenant_id, 0, 0, "HQ000", "总部", 0, "DEFAULT", "系统", "总部管理员", ""))
+    conn.commit()
+    row = conn.execute("SELECT * FROM sys_store WHERE id=?", (cur.lastrowid,)).fetchone()
+    return dict(row)
 
 
 def seed_business_data(conn, tenant_id, store_ids):
@@ -655,3 +774,399 @@ def button_name(tenant_no, button_code):
     row = conn.execute("SELECT name FROM sys_button WHERE code=?", (button_code,)).fetchone()
     conn.close()
     return row["name"] if row else button_code
+
+
+# ===== 区域管理 =====
+def ensure_default_area(conn):
+    if conn.execute("SELECT COUNT(*) c FROM sys_area").fetchone()["c"] == 0:
+        conn.execute("INSERT INTO sys_area(parent_id,area_code,area_name,remark) VALUES(0,'DEFAULT','默认区域','系统初始化创建')")
+
+
+def _check_area_parent(conn, parent_id, exclude_id=0):
+    parent_id = int(parent_id or 0)
+    if parent_id == 0:
+        return
+    if not conn.execute("SELECT 1 FROM sys_area WHERE id=?", (parent_id,)).fetchone():
+        raise ValueError("上级区域不存在")
+    cursor, seen = parent_id, set()
+    while cursor and cursor not in seen:
+        if cursor == exclude_id:
+            raise ValueError("上级区域不能是自身或下级区域")
+        seen.add(cursor)
+        row = conn.execute("SELECT parent_id FROM sys_area WHERE id=?", (cursor,)).fetchone()
+        cursor = row["parent_id"] if row else 0
+
+
+def list_areas(tenant_no):
+    conn = connect(tenant_db_path(tenant_no))
+    rows = [dict(r) for r in conn.execute("SELECT id,parent_id,area_code,area_name,remark FROM sys_area ORDER BY area_code")]
+    conn.close()
+    return rows
+
+
+def create_area(tenant_no, parent_id, code, name, remark=""):
+    code, name = (code or "").strip().upper(), (name or "").strip()
+    if not code or not name:
+        raise ValueError("区域编码和区域名称不能为空")
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        _check_area_parent(conn, parent_id)
+        if conn.execute("SELECT 1 FROM sys_area WHERE area_code=?", (code,)).fetchone():
+            raise ValueError(f"区域编码 {code} 已存在")
+        cur = conn.execute("INSERT INTO sys_area(parent_id,area_code,area_name,remark) VALUES(?,?,?,?)",
+                           (int(parent_id or 0), code, name, (remark or "").strip()))
+        conn.commit()
+        row = conn.execute("SELECT id,parent_id,area_code,area_name,remark FROM sys_area WHERE id=?", (cur.lastrowid,)).fetchone()
+        return dict(row)
+    finally:
+        conn.close()
+
+
+def update_area(tenant_no, area_id, parent_id, code, name, remark=""):
+    code, name = (code or "").strip().upper(), (name or "").strip()
+    if not code or not name:
+        raise ValueError("区域编码和区域名称不能为空")
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        if not conn.execute("SELECT 1 FROM sys_area WHERE id=?", (area_id,)).fetchone():
+            raise ValueError("区域不存在")
+        _check_area_parent(conn, parent_id, exclude_id=area_id)
+        if conn.execute("SELECT 1 FROM sys_area WHERE area_code=? AND id<>?", (code, area_id)).fetchone():
+            raise ValueError(f"区域编码 {code} 已存在")
+        conn.execute("UPDATE sys_area SET parent_id=?,area_code=?,area_name=?,remark=? WHERE id=?",
+                     (int(parent_id or 0), code, name, (remark or "").strip(), area_id))
+        conn.commit()
+        row = conn.execute("SELECT id,parent_id,area_code,area_name,remark FROM sys_area WHERE id=?", (area_id,)).fetchone()
+        return dict(row)
+    finally:
+        conn.close()
+
+
+def delete_area(tenant_no, area_id):
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        if not conn.execute("SELECT 1 FROM sys_area WHERE id=?", (area_id,)).fetchone():
+            raise ValueError("区域不存在")
+        if conn.execute("SELECT COUNT(*) c FROM sys_area WHERE parent_id=?", (area_id,)).fetchone()["c"]:
+            raise ValueError("该区域存在下级区域，请先删除下级区域")
+        stores_in_use = conn.execute("SELECT COUNT(*) c FROM sys_store WHERE area_id=?", (area_id,)).fetchone()["c"]
+        if stores_in_use:
+            raise ValueError(f"该区域下有 {stores_in_use} 家门店，无法删除")
+        conn.execute("DELETE FROM sys_area WHERE id=?", (area_id,))
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+
+
+def import_areas(tenant_no, parent_id, text):
+    lines = [ln.strip() for ln in (text or "").replace("；", "\n").splitlines() if ln.strip()]
+    if not lines:
+        raise ValueError("导入内容为空")
+    conn = connect(tenant_db_path(tenant_no))
+    created = skipped = 0
+    errors = []
+    try:
+        _check_area_parent(conn, parent_id)
+        for idx, line in enumerate(lines, 1):
+            if line.startswith("#"):
+                continue
+            parts = [p.strip() for p in re.split(r"[,，\t]", line)]
+            if parts[0] in ("区域编码", "编码"):
+                continue
+            code = parts[0].upper()
+            name = parts[1] if len(parts) > 1 else ""
+            remark = parts[2] if len(parts) > 2 else ""
+            if not code or not name:
+                errors.append(f"第 {idx} 行：编码或名称为空")
+                continue
+            if conn.execute("SELECT 1 FROM sys_area WHERE area_code=?", (code,)).fetchone():
+                skipped += 1
+                continue
+            conn.execute("INSERT INTO sys_area(parent_id,area_code,area_name,remark) VALUES(?,?,?,?)",
+                         (int(parent_id or 0), code, name, remark))
+            created += 1
+        conn.commit()
+        return {"created": created, "skipped": skipped, "errors": errors}
+    finally:
+        conn.close()
+
+
+# ===== 门店管理 =====
+def _store_type_code(store_type_id):
+    """返回 (code, label)，如 ("HQ", "总部")"""
+    for n, c, lbl in STORE_TYPES:
+        if n == store_type_id:
+            return c, lbl
+    return None, ""
+
+
+def _store_type_label(store_type_id):
+    return _store_type_code(store_type_id)[1] or "未知"
+
+
+def _store_parent_descendants(conn, store_id):
+    """返回从 store_id 开始的所有下级门店 id 集合。"""
+    out = set()
+    stack = [store_id]
+    while stack:
+        cur = stack.pop()
+        children = [dict(r) for r in conn.execute("SELECT id FROM sys_store WHERE parent_id=?", (cur,))]
+        for c in children:
+            if c["id"] not in out:
+                out.add(c["id"])
+                stack.append(c["id"])
+    return out
+
+
+def _check_store_create_rule(conn, parent_id, new_type_code):
+    parent_id = int(parent_id or 0)
+    if parent_id == 0:
+        # 根节点：允许创建非 HQ 类型（HQ 是系统自动创建的根）
+        if new_type_code == "HQ":
+            raise ValueError("根节点下只能有一个总部，请先在总部下创建门店")
+        return
+    parent = conn.execute("SELECT store_type FROM sys_store WHERE id=?", (parent_id,)).fetchone()
+    if not parent:
+        raise ValueError("上级门店不存在")
+    parent_code = _store_type_code(parent["store_type"])[0]
+    allowed = STORE_CREATE_RULES.get(parent_code, set())
+    if new_type_code not in allowed:
+        raise ValueError(f"父节点【{parent_code}】下不能创建【{new_type_code}】类型门店。允许类型：{','.join(allowed) if allowed else '无'}")
+
+
+def list_stores(tenant_no, keyword=""):
+    conn = connect(tenant_db_path(tenant_no))
+    kw = (keyword or "").strip()
+    sql = "SELECT * FROM sys_store"
+    args = []
+    if kw:
+        sql += " WHERE store_no LIKE ? OR store_name LIKE ?"
+        args.extend([f"%{kw}%", f"%{kw}%"])
+    sql += " ORDER BY parent_id, store_no"
+    rows = [dict(r) for r in conn.execute(sql, args)]
+    # 附加上级机构名称与区域名称
+    parent_map = {r["id"]: r for r in rows}
+    area_map = {a["id"]: f"[{a['area_code']}]{a['area_name']}" for a in conn.execute("SELECT id,area_code,area_name FROM sys_area")}
+    out = []
+    for r in rows:
+        pt, pl = _store_type_code(r["store_type"])
+        parent_name = ""
+        if r["parent_id"]:
+            pr = parent_map.get(r["parent_id"])
+            parent_name = f"[{pr['store_no']}]{pr['store_name']}" if pr else "(上级已删除)"
+        area_name = area_map.get(r.get("area_id") or 0, r.get("area_name", "") or "")
+        out.append({
+            **r,
+            "store_type_code": pt,
+            "store_type_label": pl,
+            "parent_label": parent_name,
+            "area_label": area_name,
+        })
+    conn.close()
+    return out
+
+
+def get_store(tenant_no, store_id):
+    conn = connect(tenant_db_path(tenant_no))
+    r = conn.execute("SELECT * FROM sys_store WHERE id=?", (store_id,)).fetchone()
+    if not r:
+        conn.close()
+        raise ValueError("门店不存在")
+    row = dict(r)
+    pt, pl = _store_type_code(row["store_type"])
+    row["store_type_code"] = pt
+    row["store_type_label"] = pl
+    parent = conn.execute("SELECT id,store_no,store_name FROM sys_store WHERE id=?", (row["parent_id"],)).fetchone() if row["parent_id"] else None
+    row["parent_label"] = f"[{parent['store_no']}]{parent['store_name']}" if parent else ""
+    area = conn.execute("SELECT id,area_code,area_name FROM sys_area WHERE id=?", (row["area_id"],)).fetchone() if row["area_id"] else None
+    row["area_label"] = f"[{area['area_code']}]{area['area_name']}" if area else (row.get("area_name") or "")
+    ship = conn.execute("SELECT id,store_no,store_name FROM sys_store WHERE id=?", (row["ship_store_id"],)).fetchone() if row["ship_store_id"] else None
+    row["ship_label"] = f"[{ship['store_no']}]{ship['store_name']}" if ship else ""
+    conn.close()
+    return row
+
+
+def create_store(tenant_no, payload, creator=""):
+    store_no = (payload.get("storeNo") or "").strip().upper()
+    store_name = (payload.get("storeName") or "").strip()
+    if not store_no or not store_name:
+        raise ValueError("门店编码和门店名称不能为空")
+    store_type = int(payload.get("storeType", 1))
+    type_code, _ = _store_type_code(store_type)
+    if not type_code:
+        raise ValueError(f"无效门店类型 {store_type}")
+    parent_id = int(payload.get("parentId") or 0)
+    area_id = int(payload.get("areaId") or 0)
+    _check_store_create_rule(connect(tenant_db_path(tenant_no)), parent_id, type_code)
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        if conn.execute("SELECT 1 FROM sys_store WHERE store_no=?", (store_no,)).fetchone():
+            raise ValueError(f"门店编码 {store_no} 已存在")
+        if parent_id and not conn.execute("SELECT 1 FROM sys_store WHERE id=?", (parent_id,)).fetchone():
+            raise ValueError("上级门店不存在")
+        tenant_row = conn.execute("SELECT tenant_id FROM sys_store LIMIT 1").fetchone()
+        tenant_id = tenant_row["tenant_id"] if tenant_row else 0
+        cur = conn.execute("""INSERT INTO sys_store(tenant_id,parent_id,area_id,store_no,store_name,store_type,
+            area_name,address,contact_name,contact_phone,creator,latitude,longitude,ship_store_id,
+            member_mode,customer_mode,supplier_mode,customer_settle_mode,supplier_settle_mode,product_mode,status)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)""",
+                           (tenant_id, parent_id, area_id, store_no, store_name, store_type,
+                            payload.get("areaName") or "",
+                            payload.get("address") or "",
+                            payload.get("contactName") or "",
+                            payload.get("contactPhone") or "",
+                            creator or "系统",
+                            float(payload.get("latitude") or 0),
+                            float(payload.get("longitude") or 0),
+                            int(payload.get("shipStoreId") or 0),
+                            payload.get("memberMode") or "HQ",
+                            payload.get("customerMode") or "SHARED",
+                            payload.get("supplierMode") or "SHARED",
+                            payload.get("customerSettleMode") or "HQ",
+                            payload.get("supplierSettleMode") or "HQ",
+                            payload.get("productMode") or "HQ"))
+        conn.commit()
+        return get_store(tenant_no, cur.lastrowid)
+    finally:
+        conn.close()
+
+
+def update_store(tenant_no, store_id, payload):
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        row = conn.execute("SELECT * FROM sys_store WHERE id=?", (store_id,)).fetchone()
+        if not row:
+            raise ValueError("门店不存在")
+        if row["store_type"] == 0 and row["parent_id"] == 0:
+            # 总部根节点：禁止修改 parent_id 和 store_type
+            pass
+        new_parent = int(payload.get("parentId", row["parent_id"]) or 0)
+        new_type = int(payload.get("storeType", row["store_type"]))
+        if new_parent != row["parent_id"] or new_type != row["store_type"]:
+            # 自指/指向下级？
+            if new_parent == store_id:
+                raise ValueError("上级门店不能是自身")
+            desc = _store_parent_descendants(conn, store_id)
+            if new_parent in desc:
+                raise ValueError("上级门店不能是自身的下级")
+            ntype_code = _store_type_code(new_type)[0]
+            _check_store_create_rule(conn, new_parent, ntype_code)
+        store_no = (payload.get("storeNo", row["store_no"]) or "").strip().upper()
+        store_name = (payload.get("storeName", row["store_name"]) or "").strip()
+        if not store_no or not store_name:
+            raise ValueError("门店编码和门店名称不能为空")
+        if conn.execute("SELECT 1 FROM sys_store WHERE store_no=? AND id<>?", (store_no, store_id)).fetchone():
+            raise ValueError(f"门店编码 {store_no} 已存在")
+        conn.execute("""UPDATE sys_store SET parent_id=?,area_id=?,store_no=?,store_name=?,store_type=?,
+            area_name=?,address=?,contact_name=?,contact_phone=?,latitude=?,longitude=?,ship_store_id=?,
+            member_mode=?,customer_mode=?,supplier_mode=?,customer_settle_mode=?,supplier_settle_mode=?,product_mode=?,
+            status=? WHERE id=?""",
+                     (new_parent,
+                      int(payload.get("areaId", row["area_id"]) or 0),
+                      store_no, store_name, new_type,
+                      payload.get("areaName", row["area_name"]) or "",
+                      payload.get("address", row["address"]) or "",
+                      payload.get("contactName", row["contact_name"]) or "",
+                      payload.get("contactPhone", row["contact_phone"]) or "",
+                      float(payload.get("latitude", row["latitude"]) or 0),
+                      float(payload.get("longitude", row["longitude"]) or 0),
+                      int(payload.get("shipStoreId", row["ship_store_id"]) or 0),
+                      payload.get("memberMode", row["member_mode"]) or "HQ",
+                      payload.get("customerMode", row["customer_mode"]) or "SHARED",
+                      payload.get("supplierMode", row["supplier_mode"]) or "SHARED",
+                      payload.get("customerSettleMode", row["customer_settle_mode"]) or "HQ",
+                      payload.get("supplierSettleMode", row["supplier_settle_mode"]) or "HQ",
+                      payload.get("productMode", row["product_mode"]) or "HQ",
+                      int(payload.get("status", row["status"]) or 1),
+                      store_id))
+        conn.commit()
+        return get_store(tenant_no, store_id)
+    finally:
+        conn.close()
+
+
+def delete_store(tenant_no, store_id):
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        row = conn.execute("SELECT * FROM sys_store WHERE id=?", (store_id,)).fetchone()
+        if not row:
+            raise ValueError("门店不存在")
+        if row["store_type"] == 0 and row["parent_id"] == 0:
+            raise ValueError("总部根节点不可删除")
+        if conn.execute("SELECT COUNT(*) c FROM sys_store WHERE parent_id=?", (store_id,)).fetchone()["c"]:
+            raise ValueError("该门店存在下级门店，请先删除下级")
+        if conn.execute("SELECT COUNT(*) c FROM sys_user WHERE store_id=?", (store_id,)).fetchone()["c"]:
+            raise ValueError("该门店有关联员工账号，无法删除")
+        if conn.execute("SELECT COUNT(*) c FROM biz_order WHERE store_id=?", (store_id,)).fetchone()["c"]:
+            raise ValueError("该门店有历史订单数据，不可删除")
+        conn.execute("DELETE FROM sys_store WHERE id=?", (store_id,))
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+
+
+def import_stores(tenant_no, text, creator=""):
+    """批量导入门店。格式：门店编码,门店名称,门店类型(数字),区域编码,上级编码,联系人,手机,地址"""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    if not lines:
+        raise ValueError("导入内容为空")
+    conn = connect(tenant_db_path(tenant_no))
+    # 建立编码 → id 映射
+    area_map = {dict(a)["area_code"]: dict(a)["id"] for a in conn.execute("SELECT id,area_code FROM sys_area")}
+    parent_map = {dict(s)["store_no"]: dict(s)["id"] for s in conn.execute("SELECT id,store_no FROM sys_store")}
+    type_by_name = {lbl: n for n, c, lbl in STORE_TYPES}
+    hq_row = conn.execute("SELECT id FROM sys_store WHERE parent_id=0 AND store_type=0").fetchone()
+    hq_id = hq_row["id"] if hq_row else 0
+    created = skipped = 0
+    errors = []
+    try:
+        for idx, line in enumerate(lines, 1):
+            if line.startswith("#"):
+                continue
+            parts = [p.strip() for p in re.split(r"[,，\t]", line)]
+            if parts[0] in ("门店编码", "编码"):
+                continue
+            if len(parts) < 2:
+                errors.append(f"第 {idx} 行：编码和名称是必填")
+                continue
+            store_no = parts[0].upper()
+            store_name = parts[1]
+            tname = parts[2] if len(parts) > 2 else "自营店"
+            store_type = type_by_name.get(tname, 1)
+            area_code = parts[3] if len(parts) > 3 else "DEFAULT"
+            parent_code = (parts[4] if len(parts) > 4 else "") or "HQ000"
+            contact = parts[5] if len(parts) > 5 else ""
+            phone = parts[6] if len(parts) > 6 else ""
+            address = parts[7] if len(parts) > 7 else ""
+            if conn.execute("SELECT 1 FROM sys_store WHERE store_no=?", (store_no,)).fetchone():
+                skipped += 1
+                continue
+            area_id = area_map.get(area_code, 0)
+            if not area_id and area_code == "DEFAULT":
+                # 确保 DEFAULT 区域存在
+                cur = conn.execute("INSERT OR IGNORE INTO sys_area(parent_id,area_code,area_name) VALUES(0,'DEFAULT','默认区域')")
+                area_id = area_map.get("DEFAULT", 0)
+            parent_id = parent_map.get(parent_code, hq_id)
+            type_code = _store_type_code(store_type)[0]  # code e.g. FRANCHISE
+            # 只做类型规则校验
+            parent_row = conn.execute("SELECT store_type FROM sys_store WHERE id=?", (parent_id,)).fetchone() if parent_id else None
+            if parent_row:
+                parent_code = _store_type_code(parent_row["store_type"])[0]
+                allowed = STORE_CREATE_RULES.get(parent_code, set())
+                if type_code not in allowed:
+                    errors.append(f"第 {idx} 行：父节点 {parent_code} 不允许创建 {type_code}")
+                    continue
+            tenant_row = conn.execute("SELECT tenant_id FROM sys_store LIMIT 1").fetchone()
+            tenant_id = tenant_row["tenant_id"] if tenant_row else 0
+            conn.execute("""INSERT INTO sys_store(tenant_id,parent_id,area_id,store_no,store_name,store_type,
+                area_name,address,contact_name,contact_phone,creator,status,member_mode,customer_mode,supplier_mode,
+                customer_settle_mode,supplier_settle_mode,product_mode) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,'HQ','SHARED','SHARED','HQ','HQ','HQ')""",
+                         (tenant_id, parent_id, area_id, store_no, store_name, store_type, area_code, address, contact, phone, creator or "导入"))
+            created += 1
+            parent_map[store_no] = conn.execute("SELECT last_insert_rowid() id").fetchone()["id"]
+        conn.commit()
+        return {"created": created, "skipped": skipped, "errors": errors}
+    finally:
+        conn.close()

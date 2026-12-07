@@ -44,6 +44,9 @@
     plus: '<path d="M12 5v14M5 12h14"/>',
     shield: '<path d="M12 3 20 6v5c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6l8-3Z"/><path d="m9 12 2 2 4-4"/>',
     dots: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+    folder: '<path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z"/>',
+    map: '<path d="m9 3-6 2v16l6-2 6 2 6-2V3l-6 2-6-2Z"/><path d="M9 3v16M15 5v16"/>',
+    edit: '<path d="M4 20h4l10-10-4-4L4 16v4Z"/><path d="m14 6 4 4"/>',
   };
   const GROUP_ICONS = {
     '首页': 'home', '门店首页': 'home', '平台首页': 'home', '基础资料': 'box', '零售管理': 'cart', '采购管理': 'truck',
@@ -444,7 +447,11 @@
     }
     state.route = path;
     renderTopbar();
-    const menu = state.menuByRoute.get(path);
+    let menu = state.menuByRoute.get(path);
+    if (!menu) {
+      // Try canonical route (e.g. /basedata/store/list → /basedata/store)
+      menu = state.menuByRoute.get(path.replace(/\/list$/, ''));
+    }
     if (!menu) { renderForbidden(); return; }
     state.openGroups.add(menu.group_name);
     renderSidebar();
@@ -453,6 +460,7 @@
     if (path === '/platform/tenant') return renderTenantList(menu);
     if (path === '/platform/tenant/create') return renderTenantCreate(menu);
     if (path === '/store/pos') return renderPos(menu);
+    if (path === '/basedata/store' || path === '/basedata/store/list') return renderStorePage(menu);
     return renderPlaceholder(menu);
   }
 
@@ -722,7 +730,489 @@
     });
   }
 
-  /* placeholder */
+  /* 门店类型常量 */
+  const STORE_TYPES = [
+    { n: 0, code: 'HQ', label: '总部' },
+    { n: 1, code: 'SELF', label: '自营店' },
+    { n: 2, code: 'FRANCHISE', label: '加盟店' },
+    { n: 3, code: 'REGION', label: '区域中心' },
+    { n: 4, code: 'DC', label: '配送中心' },
+    { n: 5, code: 'WH', label: '仓库' },
+  ];
+  const STORE_CREATE_RULES = {
+    HQ: ['SELF', 'FRANCHISE', 'REGION', 'DC', 'WH'],
+    SELF: ['WH'],
+    FRANCHISE: ['WH'],
+    REGION: ['SELF', 'FRANCHISE', 'DC', 'WH'],
+    DC: ['SELF', 'WH'],
+    WH: [],
+  };
+  const MEMBER_MODES = [
+    { v: 'HQ', label: '使用总部会员' }, { v: 'INDEPENDENT', label: '独立会员' },
+  ];
+  const CUSTOMER_MODES = [
+    { v: 'SHARED', label: '共享客户' }, { v: 'ISOLATED', label: '独立客户' },
+  ];
+  const SETTLE_MODES = [
+    { v: 'HQ', label: '总部统一结算' }, { v: 'SELF', label: '独立结算' }, { v: 'AGENT', label: '总部代结算' },
+  ];
+  const PRODUCT_MODES = [
+    { v: 'HQ', label: '统一管理模式' }, { v: 'MIXED', label: '混合管理模式' },
+  ];
+
+  /* 共享状态 */
+  const storeView = {
+    view: 'store', selected: 0, sortKey: 'code', sortDir: 'asc', collapsed: new Set(),
+    stores: [], areas: [], keyword: '', loading: false,
+  };
+  const areaView = {
+    selected: 0, sortKey: 'code', sortDir: 'asc', collapsed: new Set(), areas: [],
+  };
+
+  function storeTypeOf(n) { return STORE_TYPES.find((t) => t.n === Number(n)) || { label: '未知', code: '?' }; }
+  function storeTypeBadge(n) {
+    const t = storeTypeOf(n);
+    const cls = ({ HQ: 'purple', SELF: 'blue', FRANCHISE: 'green', REGION: 'orange', DC: 'pink', WH: 'gray' })[t.code] || '';
+    return `<span class="type-badge ${cls}">${esc(t.label)}</span>`;
+  }
+  function modeLabel(modes, v) { return (modes.find((m) => m.v === v) || { label: v }).label; }
+
+  /* 通用弹窗 */
+  function openModal(innerHTML) {
+    const mask = document.createElement('div');
+    mask.className = 'modal-mask';
+    mask.innerHTML = `<div class="modal">${innerHTML}</div>`;
+    document.body.appendChild(mask);
+    const close = () => mask.remove();
+    mask.addEventListener('click', (e) => { if (e.target === mask) close(); });
+    mask.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', close));
+    return { mask, close };
+  }
+
+  /* === 门店档案 === */
+  function storeBtn(pageCode, btnSuffix) {
+    return (state.buttonByPage.get(pageCode) || []).some((b) => b.code === `${pageCode}:${btnSuffix}`);
+  }
+
+  function storeChildren(parentId, list = storeView.stores) {
+    return list.filter((a) => Number(a.parent_id) === Number(parentId))
+      .sort((a, b) => String(a.store_no).localeCompare(String(b.store_no)));
+  }
+  function storeSubtree(selectedId, list = storeView.stores) {
+    if (!selectedId) return list.slice();
+    const out = [];
+    const walk = (id) => {
+      const node = list.find((a) => a.id === id);
+      if (node) out.push(node);
+      storeChildren(id, list).forEach((c) => walk(c.id));
+    };
+    walk(selectedId);
+    return out;
+  }
+  function areaChildren(parentId, list = storeView.areas) {
+    return list.filter((a) => Number(a.parent_id) === Number(parentId))
+      .sort((a, b) => String(a.area_code).localeCompare(String(b.area_code)));
+  }
+  function areaSubtree(selectedId, list = storeView.areas) {
+    if (!selectedId) return list.slice();
+    const out = [];
+    const walk = (id) => {
+      const node = list.find((a) => a.id === id);
+      if (node) out.push(node);
+      areaChildren(id, list).forEach((c) => walk(c.id));
+    };
+    walk(selectedId);
+    return out;
+  }
+
+  async function renderStorePage(menu) {
+    const content = document.getElementById('content');
+    content.innerHTML = `
+      <div class="page">
+        <div class="page-head">
+          <div><div class="eyebrow">${esc(menu.group_name)}</div><h1>门店档案</h1>
+            <p>管理本租户全部门店（支持无限多级），左侧可按门店树 / 区域树浏览。双击门店进入详情。</p></div>
+          <div class="head-actions">
+            ${storeBtn('basedata:store:list', 'import') ? `<button class="btn btn-secondary" id="storeImport">${icon('archive')}批量导入</button>` : ''}
+            ${storeBtn('basedata:store:list', 'add') ? `<button class="btn btn-primary" id="storeAdd">${icon('plus')}新增门店</button>` : ''}
+          </div>
+        </div>
+        <div class="store-layout">
+          <aside class="panel store-tree">
+            <div class="panel-head view-switch">
+              <button class="tab ${storeView.view === 'store' ? 'on' : ''}" data-view="store">${icon('folder')}门店树</button>
+              <button class="tab ${storeView.view === 'area' ? 'on' : ''}" data-view="area">${icon('map')}区域树</button>
+              <span class="sub" id="storeTreeCount"></span>
+            </div>
+            <div class="store-tree-body" id="storeTree"><div class="loading-block"><div class="spinner"></div>正在加载…</div></div>
+          </aside>
+          <section class="panel store-list">
+            <div class="panel-head">
+              <h3 id="storeListTitle">全部门店</h3>
+              <div class="list-tools">
+                <input class="input search" id="storeKeyword" placeholder="搜索门店名称 / 编码">
+                <span class="sub" id="storeListSub"></span>
+              </div>
+            </div>
+            <div id="storeTableWrap"><div class="loading-block"><div class="spinner"></div>正在加载门店…</div></div>
+          </section>
+        </div>
+      </div>`;
+    document.getElementById('storeAdd')?.addEventListener('click', () => openStoreForm(null));
+    document.getElementById('storeImport')?.addEventListener('click', openStoreImport);
+    document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => {
+      storeView.view = b.dataset.view; storeView.selected = 0; renderStoreTree(); renderStoreTable();
+      document.querySelectorAll('[data-view]').forEach((x) => x.classList.toggle('on', x === b));
+    }));
+    let keywordTimer;
+    document.getElementById('storeKeyword')?.addEventListener('input', (e) => {
+      clearTimeout(keywordTimer);
+      keywordTimer = setTimeout(() => { storeView.keyword = e.target.value.trim(); renderStoreTable(); }, 200);
+    });
+    await loadStores();
+  }
+
+  async function loadStores() {
+    storeView.loading = true;
+    const tree = document.getElementById('storeTree');
+    try {
+      const [sd, ad] = await Promise.all([
+        api('/api/basedata/stores'),
+        api('/api/basedata/areas').catch(() => ({ areas: [] })),
+      ]);
+      storeView.stores = sd.stores || [];
+      storeView.areas = ad.areas || [];
+      if (storeView.selected && !storeView.stores.some((s) => s.id === storeView.selected)) storeView.selected = 0;
+      if (!storeView.areas.length) storeView.areas = [{ id: 0, parent_id: 0, area_code: 'DEFAULT', area_name: '默认区域', remark: '' }];
+      renderStoreTree();
+      renderStoreTable();
+    } catch (err) {
+      if (tree) tree.innerHTML = `<div class="area-empty">${esc(err.message)}</div>`;
+      const wrap = document.getElementById('storeTableWrap');
+      if (wrap) wrap.innerHTML = `<div class="area-empty">${esc(err.message)}</div>`;
+    } finally { storeView.loading = false; }
+  }
+
+  function storeNodeHTML(s, depth) {
+    const kids = storeChildren(s.id);
+    const collapsed = storeView.collapsed.has(s.id);
+    return `<div class="area-node">
+      <div class="area-node-row ${storeView.selected === s.id ? 'active' : ''}" data-store-id="${s.id}" style="padding-left:${10 + depth * 16}px">
+        ${kids.length ? `<button type="button" class="tree-caret ${collapsed ? '' : 'open'}" data-toggle="${s.id}">${icon('chevron')}</button>` : '<span class="tree-caret placeholder"></span>'}
+        <span class="tree-label">[${esc(s.store_no)}]${esc(s.store_name)}</span>
+        <span class="tree-count">${esc(s.store_type_label)}</span>
+      </div>
+      ${kids.length && !collapsed ? `<div class="area-node-children">${kids.map((k) => storeNodeHTML(k, depth + 1)).join('')}</div>` : ''}
+    </div>`;
+  }
+
+  function areaNodeHTML(a, depth) {
+    const kids = areaChildren(a.id);
+    const collapsed = storeView.collapsed.has(a.id);
+    const count = storeView.stores.filter((s) => {
+      let ok = false;
+      const walk = (id) => { if (id === a.id) ok = true; areaChildren(id).forEach((c) => walk(c.id)); };
+      walk(a.id);
+      let aid = s.area_id || 0;
+      const arow = storeView.areas.find((x) => x.id === aid);
+      return arow && areaSubtree(a.id).some((t) => t.id === arow.id);
+    }).length;
+    return `<div class="area-node">
+      <div class="area-node-row ${storeView.selected === a.id ? 'active' : ''}" data-area-id="${a.id}" style="padding-left:${10 + depth * 16}px">
+        ${kids.length ? `<button type="button" class="tree-caret ${collapsed ? '' : 'open'}" data-toggle="${a.id}">${icon('chevron')}</button>` : '<span class="tree-caret placeholder"></span>'}
+        <span class="tree-label">[${esc(a.area_code)}]${esc(a.area_name)}</span>
+        <span class="tree-count">${count}</span>
+      </div>
+      ${kids.length && !collapsed ? `<div class="area-node-children">${kids.map((k) => areaNodeHTML(k, depth + 1)).join('')}</div>` : ''}
+    </div>`;
+  }
+
+  function renderStoreTree() {
+    const tree = document.getElementById('storeTree');
+    if (!tree) return;
+    const count = document.getElementById('storeTreeCount');
+    if (storeView.view === 'store') {
+      const total = storeView.stores.length;
+      if (count) count.textContent = `共 ${total} 家门店`;
+      tree.innerHTML = `<div class="area-node">
+        <div class="area-node-row ${storeView.selected === 0 ? 'active' : ''}" data-store-id="0" style="padding-left:10px">
+          <span class="tree-caret placeholder"></span><span class="tree-label">全部门店</span><span class="tree-count">${total}</span>
+        </div>
+        <div class="area-node-children">${storeChildren(0).map((k) => storeNodeHTML(k, 1)).join('')}</div>
+      </div>`;
+      tree.onclick = (e) => {
+        const caret = e.target.closest('[data-toggle]');
+        if (caret) { const id = Number(caret.dataset.toggle); storeView.collapsed.has(id) ? storeView.collapsed.delete(id) : storeView.collapsed.add(id); renderStoreTree(); return; }
+        const row = e.target.closest('[data-store-id]');
+        if (row) { storeView.selected = Number(row.dataset.storeId); renderStoreTree(); renderStoreTable(); }
+      };
+    } else {
+      const total = storeView.areas.length;
+      if (count) count.textContent = `共 ${total} 个区域`;
+      tree.innerHTML = `<div class="area-node">
+        <div class="area-node-row ${storeView.selected === 0 ? 'active' : ''}" data-area-id="0" style="padding-left:10px">
+          <span class="tree-caret placeholder"></span><span class="tree-label">全部区域</span><span class="tree-count">${storeView.stores.length}</span>
+        </div>
+        <div class="area-node-children">${areaChildren(0).map((k) => areaNodeHTML(k, 1)).join('')}</div>
+      </div>`;
+      tree.onclick = (e) => {
+        const caret = e.target.closest('[data-toggle]');
+        if (caret) { const id = Number(caret.dataset.toggle); storeView.collapsed.has(id) ? storeView.collapsed.delete(id) : storeView.collapsed.add(id); renderStoreTree(); return; }
+        const row = e.target.closest('[data-area-id]');
+        if (row) { storeView.selected = Number(row.dataset.areaId); renderStoreTree(); renderStoreTable(); }
+      };
+    }
+  }
+
+  function renderStoreTable() {
+    const wrap = document.getElementById('storeTableWrap');
+    if (!wrap) return;
+    let rows;
+    if (storeView.view === 'store') {
+      rows = storeSubtree(storeView.selected || 0);
+    } else {
+      let aid = storeView.selected || 0;
+      const ids = new Set([...areaSubtree(aid).map((a) => a.id)]);
+      rows = storeView.stores.filter((s) => ids.has(s.area_id || 0));
+    }
+    const kw = storeView.keyword;
+    if (kw) rows = rows.filter((s) => s.store_no.includes(kw) || s.store_name.includes(kw));
+    const key = storeView.sortKey;
+    const dir = storeView.sortDir === 'asc' ? 1 : -1;
+    rows.sort((a, b) => {
+      if (key === 'code') return String(a.store_no).localeCompare(String(b.store_no)) * dir;
+      if (key === 'name') return String(a.store_name).localeCompare(String(b.store_name), 'zh-CN') * dir;
+      return String(a.store_type_label).localeCompare(String(b.store_type_label)) * dir;
+    });
+    const title = document.getElementById('storeListTitle');
+    const sub = document.getElementById('storeListSub');
+    if (storeView.view === 'store') {
+      const node = storeView.stores.find((s) => s.id === storeView.selected);
+      title.textContent = node ? `[${node.store_no}]${node.store_name}` : '全部门店';
+    } else {
+      const node = storeView.areas.find((a) => a.id === storeView.selected);
+      title.textContent = node ? `[${node.area_code}]${node.area_name}` : '全部区域';
+    }
+    if (sub) sub.textContent = `共 ${rows.length} 条 · 按${key === 'code' ? '门店编码' : key === 'name' ? '门店名称' : '门店类型'}${dir === 1 ? '正序' : '倒序'}`;
+    const arrow = (k) => (storeView.sortKey === k ? (storeView.sortDir === 'asc' ? ' ↑' : ' ↓') : '');
+    const canEdit = storeBtn('basedata:store:list', 'edit');
+    const canDel = storeBtn('basedata:store:list', 'delete');
+    wrap.innerHTML = `<div class="table-wrap"><table class="data store-table">
+      <thead><tr>
+        <th style="width:56px">序号</th>
+        <th class="sortable" data-sort="code">门店编码${arrow('code')}</th>
+        <th class="sortable" data-sort="name">门店名称${arrow('name')}</th>
+        <th class="sortable" data-sort="type">门店类型${arrow('type')}</th>
+        <th>联系人</th><th>手机</th><th>区域</th><th>上级机构</th><th>创建人</th><th>创建时间</th><th>状态</th>
+        ${canEdit || canDel ? '<th class="t-right">操作</th>' : ''}
+      </tr></thead>
+      <tbody>${rows.length ? rows.map((s, i) => `<tr data-row="${s.id}">
+        <td class="t-num">${i + 1}</td>
+        <td class="t-strong">${esc(s.store_no)}</td>
+        <td class="t-link">${esc(s.store_name)}</td>
+        <td>${storeTypeBadge(s.store_type)}</td>
+        <td>${esc(s.contact_name || '-')}</td>
+        <td>${esc(s.contact_phone || '-')}</td>
+        <td>${esc(s.area_label || '-')}</td>
+        <td>${esc(s.parent_label || '-')}</td>
+        <td>${esc(s.creator || '-')}</td>
+        <td class="mono">${esc(s.created_at || '-')}</td>
+        <td>${s.status ? '<span class="type-badge green">启用</span>' : '<span class="type-badge gray">停用</span>'}</td>
+        ${canEdit || canDel ? `<td class="t-right">${canEdit ? `<button class="link-btn" data-edit="${s.id}">编辑</button>` : ''}${canDel ? `<button class="link-btn danger" data-del="${s.id}">删除</button>` : ''}</td>` : ''}
+      </tr>`).join('') : `<tr><td colspan="${canEdit || canDel ? 12 : 11}"><div class="pos-cart-empty">当前范围暂无门店</div></td></tr>`}</tbody>
+    </table></div>`;
+    wrap.querySelectorAll('[data-sort]').forEach((th) => th.addEventListener('click', () => {
+      const k = th.dataset.sort;
+      if (storeView.sortKey === k) storeView.sortDir = storeView.sortDir === 'asc' ? 'desc' : 'asc';
+      else { storeView.sortKey = k; storeView.sortDir = 'asc'; }
+      renderStoreTable();
+    }));
+    wrap.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); openStoreForm(Number(b.dataset.edit)); }));
+    wrap.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); deleteStore(Number(b.dataset.del)); }));
+    wrap.querySelectorAll('[data-row]').forEach((tr) => tr.addEventListener('dblclick', () => navigateStoreDetail(Number(tr.dataset.row))));
+  }
+
+  function openStoreForm(storeId) {
+    const s = storeId ? storeView.stores.find((x) => x.id === storeId) : null;
+    const isHq = s && s.store_type === 0 && s.parent_id === 0;
+    const storeType = s ? Number(s.store_type) : 1;
+    const parentId = s ? s.parent_id : (storeView.view === 'store' ? storeView.selected || 0 : 0);
+    const parent = storeView.stores.find((x) => x.id === parentId);
+    const parentCode = parent ? storeTypeOf(parent.store_type).code : 'ROOT';
+    const allowedCodes = STORE_CREATE_RULES[parentCode] || [];
+    const allowedTypes = STORE_TYPES.filter((t) => allowedCodes.includes(t.code));
+    const typeOpts = isHq
+      ? `<option value="0">总部（根节点，仅展示）</option>`
+      : allowedTypes.length
+        ? allowedTypes.map((t) => `<option value="${t.n}" ${storeType === t.n ? 'selected' : ''}>${t.label}</option>`).join('')
+        : `<option value="${storeType}">${esc(storeTypeOf(storeType).label)}</option>`;
+    const areaOpts = ['<option value="0">默认区域</option>']
+      .concat(storeView.areas.filter((a) => a.id !== (s ? s.id : -1)).map((a) => `<option value="${a.id}" ${s && Number(s.area_id) === a.id ? 'selected' : ''}>${esc(a.area_name)}</option>`)).join('');
+    const parentOpts = ['<option value="0">根节点（总部）</option>']
+      .concat(storeView.stores.filter((x) => x.id !== (s ? s.id : -1) && !(s && storeSubtree(s.id).some((t) => t.id === x.id)))
+        .map((x) => `<option value="${x.id}" ${parentId === x.id ? 'selected' : ''}>${esc(x.store_name)}</option>`)).join('');
+    const { mask, close } = openModal(`
+      <div class="modal-head"><h3>${s ? '编辑门店' : '新增门店'}</h3><button type="button" class="modal-x" data-close>×</button></div>
+      <form id="storeForm" autocomplete="off">
+        <div class="modal-body">
+          <div class="form-error" id="storeFormError"></div>
+          <div class="form-grid-2">
+            <div class="field"><label>门店编码</label><input class="input" name="storeNo" placeholder="如 S001" required value="${s ? esc(s.store_no) : ''}" ${isHq ? 'readonly' : ''}></div>
+            <div class="field"><label>门店名称</label><input class="input" name="storeName" required value="${s ? esc(s.store_name) : ''}"></div>
+            <div class="field"><label>门店类型</label><select class="input" name="storeType" ${isHq ? 'disabled' : ''}>${typeOpts}</select></div>
+            <div class="field"><label>上级门店</label><select class="input" name="parentId" ${isHq ? 'disabled' : ''}>${isHq ? '<option value="0">根节点</option>' : parentOpts}</select></div>
+            <div class="field"><label>所属区域</label><select class="input" name="areaId">${areaOpts}</select></div>
+            <div class="field"><label>配送发货门店</label><select class="input" name="shipStoreId"><option value="0">无（默认本店发货）</option>${storeView.stores.filter((x) => x.id !== (s ? s.id : -1)).map((x) => `<option value="${x.id}" ${s && Number(s.ship_store_id) === x.id ? 'selected' : ''}>${esc(x.store_name)}</option>`).join('')}</select></div>
+            <div class="field"><label>联系人</label><input class="input" name="contactName" value="${s ? esc(s.contact_name || '') : ''}"></div>
+            <div class="field"><label>手机</label><input class="input" name="contactPhone" value="${s ? esc(s.contact_phone || '') : ''}"></div>
+          </div>
+          <div class="field"><label>门店地址</label><input class="input" name="address" value="${s ? esc(s.address || '') : ''}"></div>
+          <div class="form-grid-2">
+            <div class="field"><label>纬度</label><input class="input" name="latitude" value="${s ? (s.latitude || 0) : 0}"></div>
+            <div class="field"><label>经度</label><input class="input" name="longitude" value="${s ? (s.longitude || 0) : 0}"></div>
+          </div>
+          <h4 style="margin:16px 0 8px;font-size:13px;color:#1e293b;font-weight:600">业务管控</h4>
+          <div class="form-grid-2">
+            <div class="field"><label>门店会员</label><select class="input" name="memberMode">${MEMBER_MODES.map((o) => `<option value="${o.v}" ${s && s.member_mode === o.v ? 'selected' : ''}>${o.label}</option>`).join('')}</select></div>
+            <div class="field"><label>门店客户</label><select class="input" name="customerMode">${CUSTOMER_MODES.map((o) => `<option value="${o.v}" ${s && s.customer_mode === o.v ? 'selected' : ''}>${o.label}</option>`).join('')}</select></div>
+            <div class="field"><label>门店供应商</label><select class="input" name="supplierMode">${CUSTOMER_MODES.map((o) => `<option value="${o.v}" ${s && s.supplier_mode === o.v ? 'selected' : ''}>${o.label}</option>`).join('')}</select></div>
+            <div class="field"><label>客户结算（批发）</label><select class="input" name="customerSettleMode">${SETTLE_MODES.map((o) => `<option value="${o.v}" ${s && s.customer_settle_mode === o.v ? 'selected' : ''}>${o.label}</option>`).join('')}</select></div>
+            <div class="field"><label>供应商结算（采购配送）</label><select class="input" name="supplierSettleMode">${SETTLE_MODES.map((o) => `<option value="${o.v}" ${s && s.supplier_settle_mode === o.v ? 'selected' : ''}>${o.label}</option>`).join('')}</select></div>
+            <div class="field"><label>商品管理模式</label><select class="input" name="productMode">${PRODUCT_MODES.map((o) => `<option value="${o.v}" ${s && s.product_mode === o.v ? 'selected' : ''}>${o.label}</option>`).join('')}</select></div>
+          </div>
+        </div>
+        <div class="modal-foot"><button type="button" class="btn btn-secondary" data-close>取消</button>
+          <button type="submit" class="btn btn-primary">${s ? '保存' : '创建'}</button></div>
+      </form>`);
+    const form = mask.querySelector('#storeForm');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const payload = {
+        parentId: Number(fd.get('parentId') || 0),
+        areaId: Number(fd.get('areaId') || 0),
+        shipStoreId: Number(fd.get('shipStoreId') || 0),
+        storeNo: fd.get('storeNo').toUpperCase(),
+        storeName: fd.get('storeName'),
+        storeType: Number(fd.get('storeType')),
+        contactName: fd.get('contactName'),
+        contactPhone: fd.get('contactPhone'),
+        address: fd.get('address'),
+        latitude: Number(fd.get('latitude') || 0),
+        longitude: Number(fd.get('longitude') || 0),
+        memberMode: fd.get('memberMode'),
+        customerMode: fd.get('customerMode'),
+        supplierMode: fd.get('supplierMode'),
+        customerSettleMode: fd.get('customerSettleMode'),
+        supplierSettleMode: fd.get('supplierSettleMode'),
+        productMode: fd.get('productMode'),
+      };
+      const errBox = mask.querySelector('#storeFormError');
+      const btn = form.querySelector('button[type="submit"]');
+      btn.disabled = true; errBox.classList.remove('show');
+      try {
+        if (s) await api(`/api/basedata/stores/${s.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+        else await api('/api/basedata/stores', { method: 'POST', body: JSON.stringify(payload) });
+        close(); toast(s ? '门店已更新' : '门店已创建'); await loadStores();
+      } catch (err) {
+        errBox.textContent = err.message; errBox.classList.add('show'); btn.disabled = false;
+      }
+    });
+  }
+
+  function openStoreImport() {
+    const { mask, close } = openModal(`
+      <div class="modal-head"><h3>批量导入门店</h3><button type="button" class="modal-x" data-close>×</button></div>
+      <form id="storeImportForm" autocomplete="off">
+        <div class="modal-body">
+          <div class="form-error" id="storeImportError"></div>
+          <div class="field">
+            <label>导入内容（每行一条，逗号 / 制表符分隔）</label>
+            <textarea class="input" name="text" rows="8" placeholder="门店编码,门店名称,门店类型(数字或中文名),区域编码,上级门店编码,联系人,手机,地址&#10;例如：S005,浦东旗舰店,自营店,DEFAULT,HQ000,王经理,13900000005,上海浦东新区浦电路88号"></textarea>
+            <div class="hint">支持门店类型中文名（总部 / 自营店 / 加盟店 / 区域中心 / 配送中心 / 仓库），上级门店编码不存在时挂到根节点。</div>
+          </div>
+        </div>
+        <div class="modal-foot"><button type="button" class="btn btn-secondary" data-close>取消</button>
+          <button type="submit" class="btn btn-primary">开始导入</button></div>
+      </form>`);
+    const form = mask.querySelector('#storeImportForm');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const errBox = mask.querySelector('#storeImportError');
+      const btn = form.querySelector('button[type="submit"]');
+      btn.disabled = true; errBox.classList.remove('show');
+      try {
+        const result = await api('/api/basedata/stores/import', { method: 'POST', body: JSON.stringify({ text: fd.get('text') }) });
+        close(); toast(`导入完成：新增 ${result.created} 条，跳过 ${result.skipped} 条`);
+        if (result.errors && result.errors.length) result.errors.slice(0, 3).forEach((err) => toast(err, 'error'));
+        await loadStores();
+      } catch (err) {
+        errBox.textContent = err.message; errBox.classList.add('show'); btn.disabled = false;
+      }
+    });
+  }
+
+  async function deleteStore(id) {
+    const s = storeView.stores.find((x) => x.id === id);
+    if (!s) return;
+    if (!window.confirm(`确认删除门店「[${s.store_no}]${s.store_name}」？存在下级门店、关联员工或历史订单时无法删除。`)) return;
+    try {
+      await api(`/api/basedata/stores/${id}`, { method: 'DELETE' });
+      toast('门店已删除');
+      if (storeView.selected === id) storeView.selected = 0;
+      await loadStores();
+    } catch (err) { toast(err.message, 'error'); }
+  }
+
+  async function navigateStoreDetail(id) {
+    const content = document.getElementById('content');
+    const row = storeView.stores.find((x) => x.id === id);
+    if (!row) return;
+    content.innerHTML = `<div class="page"><div class="page-head">
+      <div><button class="btn btn-link" id="storeBack">${icon('chevron', 'chev-l')} 返回列表</button>
+        <div class="eyebrow" style="margin-top:8px">门店档案 / 门店详情</div>
+        <h1>${esc(row.store_name)} <span style="font-weight:400;color:var(--soft);font-size:16px">[${esc(row.store_no)}]</span> ${storeTypeBadge(row.store_type)}</h1>
+        <p>创建人：${esc(row.creator || '-')} · 创建时间：<span class="mono">${esc(row.created_at || '-')}</span></p></div>
+      <div class="head-actions">${storeBtn('basedata:store:list', 'edit') ? `<button class="btn btn-primary" id="storeEditTop">${icon('edit')}编辑门店</button>` : ''}</div>
+    </div>
+    <div class="store-detail-wrap" id="storeDetailBody"><div class="panel"><div class="loading-block"><div class="spinner"></div>正在加载详情…</div></div></div></div>`;
+    document.getElementById('storeBack')?.addEventListener('click', () => navigate('/basedata/store'));
+    document.getElementById('storeEditTop')?.addEventListener('click', () => openStoreForm(row.id));
+    try {
+      const d = await api(`/api/basedata/stores/${id}`);
+      const s = d.store;
+      const body = document.getElementById('storeDetailBody');
+      const group = (title, rows) => `<div class="panel"><div class="panel-head"><h3>${title}</h3></div>
+        <div class="detail-grid">${rows.map(([k, v]) => `<div class="detail-row"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}</div></div>`;
+      body.innerHTML = `<div class="detail-grid-2">
+        ${group('基础信息', [
+          ['门店编码', s.store_no], ['门店名称', s.store_name], ['门店类型', s.store_type_label],
+          ['联系人', s.contact_name || '-'], ['手机', s.contact_phone || '-'],
+          ['所属区域', s.area_label || '-'], ['上级机构', s.parent_label || '-'],
+          ['创建人', s.creator || '-'], ['创建时间', s.created_at || '-'],
+          ['状态', s.status ? '启用' : '停用'],
+        ])}
+        ${group('地址 / 坐标', [
+          ['门店地址', s.address || '-'],
+          ['纬度', s.latitude ? String(s.latitude) : '-'], ['经度', s.longitude ? String(s.longitude) : '-'],
+          ['配送发货门店', s.ship_label || '无'],
+        ])}
+        ${group('业务管控', [
+          ['门店会员', modeLabel(MEMBER_MODES, s.member_mode)],
+          ['门店客户', modeLabel(CUSTOMER_MODES, s.customer_mode)],
+          ['门店供应商', modeLabel(CUSTOMER_MODES, s.supplier_mode)],
+          ['客户结算（批发）', modeLabel(SETTLE_MODES, s.customer_settle_mode)],
+          ['供应商结算（采购配送）', modeLabel(SETTLE_MODES, s.supplier_settle_mode)],
+          ['商品管理模式', modeLabel(PRODUCT_MODES, s.product_mode)],
+        ])}
+      </div>`;
+    } catch (err) {
+      document.getElementById('storeDetailBody').innerHTML = `<div class="panel"><div class="loading-block" style="color:var(--red)">${esc(err.message)}</div></div>`;
+    }
+  }
+
+  /* 语法提示：本文件使用原生 JS SPA 架构，无 TypeScript */
   function clientLabel() {
     const c = state.profile?.role.client;
     return c === 0 ? '平台运营端' : c === 1 ? '总部端' : '门店端';
