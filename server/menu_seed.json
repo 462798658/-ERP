@@ -2676,6 +2676,30 @@
       ]
     },
     {
+      "name": "删除商品",
+      "code": "basedata:product:list:delete",
+      "page_code": "basedata:product:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "批量导入商品",
+      "code": "basedata:product:list:import",
+      "page_code": "basedata:product:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "导出商品",
+      "code": "basedata:product:list:export",
+      "page_code": "basedata:product:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
       "name": "新增分类",
       "code": "basedata:product:category:add",
       "page_code": "basedata:product:category",

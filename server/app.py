@@ -1,4 +1,6 @@
 """HTTP 入口：静态 SPA + REST API（零第三方依赖）。"""
+import csv
+import io
 import json
 import mimetypes
 import os
@@ -8,7 +10,7 @@ import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 import db
 from auth import sign_token, verify_token
@@ -29,6 +31,16 @@ class ApiError(Exception):
         super().__init__(message)
         self.status = status
         self.message = message
+
+
+class BinaryResponse:
+    """直接输出字节流的响应（CSV 导出、图片文件）。"""
+
+    def __init__(self, content, content_type, headers=None, status=200):
+        self.content = content
+        self.content_type = content_type
+        self.headers = headers or {}
+        self.status = status
 
 
 def json_body(body):
@@ -376,6 +388,243 @@ def handle(method, path, query, body, headers, ip):
                f"分类 #{category_id}", ip)
         return 200, {"ok": True, "id": category_id}
 
+    # ===== 商品管理 =====
+    if path == "/api/files/products" or path.startswith("/api/files/products/"):
+        files_match = re.match(r"^/api/files/products/([A-Za-z0-9_-]+)/(\d+)/(.+)$", path)
+        if not files_match:
+            raise ApiError(404, "图片不存在")
+        if method != "GET":
+            raise ApiError(404, "接口不存在")
+        tenant_no, product_id, filename = files_match.group(1), int(files_match.group(2)), files_match.group(3)
+        token = bearer(headers) or (query.get("token", [""])[0] or "")
+        payload = verify_token(token)
+        if not payload or payload.get("tno") != tenant_no or tenant_no == "platform":
+            raise ApiError(401, "登录已失效，请重新登录")
+        try:
+            content, content_type = db.product_image_file(tenant_no, product_id, filename)
+        except ValueError as e:
+            raise ApiError(404, str(e))
+        return 200, BinaryResponse(content, content_type, {"Cache-Control": "private, max-age=3600"})
+
+    if path == "/api/basedata/products" and method == "GET":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:list"):
+            raise ApiError(403, "当前角色无商品资料菜单权限")
+        try:
+            category_id = int(query.get("categoryId", ["0"])[0] or 0)
+        except ValueError:
+            category_id = 0
+        try:
+            page = int(query.get("page", ["1"])[0] or 1)
+            page_size = int(query.get("pageSize", ["20"])[0] or 20)
+        except ValueError:
+            page, page_size = 1, 20
+        return 200, db.list_products(
+            tenant_no,
+            keyword=(query.get("keyword", [""])[0] or "").strip(),
+            category_id=category_id,
+            status=query.get("status", [""])[0] or None,
+            audit_status=query.get("auditStatus", [""])[0] or None,
+            page=page, page_size=page_size,
+            sort=query.get("sort", ["created_at"])[0],
+            order=query.get("order", ["desc"])[0],
+        )
+
+    if path == "/api/basedata/products/export" and method == "GET":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:list"):
+            raise ApiError(403, "当前角色无商品资料菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:list:export"):
+            raise ApiError(403, "按钮权限校验未通过：无导出商品权限")
+        try:
+            category_id = int(query.get("categoryId", ["0"])[0] or 0)
+        except ValueError:
+            category_id = 0
+        data = db.export_products(
+            tenant_no,
+            keyword=(query.get("keyword", [""])[0] or "").strip(),
+            category_id=category_id,
+            status=query.get("status", [""])[0] or None,
+            audit_status=query.get("auditStatus", [""])[0] or None,
+            sort=query.get("sort", ["created_at"])[0],
+            order=query.get("order", ["desc"])[0],
+        )
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(data["headers"])
+        writer.writerows(data["rows"])
+        content = ("\ufeff" + buf.getvalue()).encode("utf-8")
+        filename = f"products_{db.now_cn().strftime('%Y%m%d')}.csv"
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+               "PRODUCT_EXPORTED", f"导出 {len(data['rows'])} 条", ip)
+        return 200, BinaryResponse(content, "text/csv; charset=utf-8",
+                                   {"Content-Disposition": f'attachment; filename="{filename}"'})
+
+    if path == "/api/basedata/products/import" and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:list"):
+            raise ApiError(403, "当前角色无商品资料菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:list:import"):
+            raise ApiError(403, "按钮权限校验未通过：无批量导入商品权限")
+        data = json_body(body)
+        try:
+            result = db.import_products(tenant_no, data.get("text", ""), username=payload.get("name", ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+               "PRODUCT_IMPORTED", f"新增 {result['created']} 跳过 {result['skipped']}", ip)
+        return 200, result
+
+    if path == "/api/basedata/products" and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:list"):
+            raise ApiError(403, "当前角色无商品资料菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:list:add"):
+            raise ApiError(403, "按钮权限校验未通过：无新增商品权限")
+        try:
+            product = db.create_product(tenant_no, json_body(body), username=payload.get("name", ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+               "PRODUCT_CREATED", f"[{product['code']}]{product['name']}", ip)
+        return 200, {"product": product}
+
+    product_audit_match = re.match(r"^/api/basedata/products/(\d+)/audit$", path)
+    if product_audit_match and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:list"):
+            raise ApiError(403, "当前角色无商品资料菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:list:audit"):
+            raise ApiError(403, "按钮权限校验未通过：无商品审核权限")
+        product_id = int(product_audit_match.group(1))
+        data = json_body(body)
+        try:
+            row = db.audit_product(tenant_no, product_id, data.get("result"), data.get("remark", ""),
+                                   payload.get("name", ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+               "PRODUCT_AUDITED", f"商品 #{product_id} 审核结果 {row['audit_status']}", ip)
+        return 200, {"ok": True, "product": row}
+
+    product_issue_match = re.match(r"^/api/basedata/products/(\d+)/issue$", path)
+    if product_issue_match and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:list"):
+            raise ApiError(403, "当前角色无商品资料菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:list:issue"):
+            raise ApiError(403, "按钮权限校验未通过：无下发门店权限")
+        product_id = int(product_issue_match.group(1))
+        data = json_body(body)
+        try:
+            result = db.issue_product(tenant_no, product_id, data.get("storeIds") or [],
+                                      username=payload.get("name", ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+               "PRODUCT_ISSUED", f"商品 #{product_id} 下发 {result['issued']} 家门店", ip)
+        return 200, result
+
+    product_status_match = re.match(r"^/api/basedata/products/(\d+)/status$", path)
+    if product_status_match and method == "PUT":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:list"):
+            raise ApiError(403, "当前角色无商品资料菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:list:edit"):
+            raise ApiError(403, "按钮权限校验未通过：无编辑商品权限")
+        product_id = int(product_status_match.group(1))
+        data = json_body(body)
+        try:
+            result = db.set_product_status(tenant_no, product_id, data.get("status"))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+               "PRODUCT_STATUS_CHANGED", f"商品 #{product_id} 状态 {result['status']}", ip)
+        return 200, result
+
+    product_image_match = re.match(r"^/api/basedata/products/(\d+)/images$", path)
+    if product_image_match and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:list"):
+            raise ApiError(403, "当前角色无商品资料菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:list:edit"):
+            raise ApiError(403, "按钮权限校验未通过：无编辑商品权限")
+        product_id = int(product_image_match.group(1))
+        data = json_body(body)
+        try:
+            image = db.save_product_image(tenant_no, product_id, data.get("filename"), data.get("data"),
+                                          bool(data.get("isMain")))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+               "PRODUCT_IMAGE_UPLOADED", f"商品 #{product_id} 图片 {image['id']}", ip)
+        return 200, {"image": image}
+
+    product_image_delete_match = re.match(r"^/api/basedata/products/(\d+)/images/(\d+)$", path)
+    if product_image_delete_match and method == "DELETE":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:list"):
+            raise ApiError(403, "当前角色无商品资料菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:list:edit"):
+            raise ApiError(403, "按钮权限校验未通过：无编辑商品权限")
+        product_id = int(product_image_delete_match.group(1))
+        image_id = int(product_image_delete_match.group(2))
+        try:
+            result = db.delete_product_image(tenant_no, product_id, image_id)
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+               "PRODUCT_IMAGE_DELETED", f"商品 #{product_id} 图片 #{image_id}", ip)
+        return 200, result
+
+    product_match = re.match(r"^/api/basedata/products/(\d+)$", path)
+    if product_match and method == "GET":
+        payload, tenant = tenant_ctx(headers)
+        if not db.role_menu_access(tenant["tenant_no"], payload["role"], "basedata:product:list"):
+            raise ApiError(403, "当前角色无商品资料菜单权限")
+        try:
+            product = db.get_product(tenant["tenant_no"], int(product_match.group(1)))
+        except ValueError as e:
+            raise ApiError(404, str(e))
+        return 200, {"product": product}
+
+    if product_match and method in ("PUT", "DELETE"):
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:list"):
+            raise ApiError(403, "当前角色无商品资料菜单权限")
+        product_id = int(product_match.group(1))
+        if method == "PUT":
+            if not db.role_has_button(tenant_no, payload["role"], "basedata:product:list:edit"):
+                raise ApiError(403, "按钮权限校验未通过：无编辑商品权限")
+            try:
+                product = db.update_product(tenant_no, product_id, json_body(body), username=payload.get("name", ""))
+            except db.OptimisticLockError:
+                raise ApiError(409, "商品已被他人修改，请刷新后重试")
+            except ValueError as e:
+                raise ApiError(400, str(e))
+            db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+                   "PRODUCT_UPDATED", f"[{product['code']}]{product['name']}", ip)
+            return 200, {"product": product}
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:list:delete"):
+            raise ApiError(403, "按钮权限校验未通过：无删除商品权限")
+        try:
+            db.delete_product(tenant_no, product_id, username=payload.get("name", ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+               "PRODUCT_DELETED", f"商品 #{product_id}", ip)
+        return 200, {"ok": True, "id": product_id}
+
     # ===== 门店管理 =====
     if path == "/api/basedata/stores" and method == "GET":
         payload, tenant = tenant_ctx(headers)
@@ -473,24 +722,43 @@ def handle(method, path, query, body, headers, ip):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def parse_request(self):
+        try:
+            line = self.raw_requestline.decode("utf-8")
+            if any(ord(ch) > 127 for ch in line):
+                parts = line.rstrip("\r\n").split(" ")
+                if len(parts) == 3:
+                    method, target, version = parts
+                    target = quote(target, safe="/?&=%:+,;@!$'()*~[]-._")
+                    self.raw_requestline = f"{method} {target} {version}\r\n".encode("ascii")
+        except (UnicodeDecodeError, UnicodeEncodeError):
+            pass
+        return super().parse_request()
     server_version = "RetailSaaS/1.0"
 
     def log_message(self, fmt, *args):
         pass
 
-    def _send(self, status, payload, content_type="application/json; charset=utf-8"):
+    def _send(self, status, payload, content_type="application/json; charset=utf-8", headers=None):
         raw = payload if isinstance(payload, bytes) else json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-store" if content_type.startswith("application/json") else "no-cache")
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(raw)
 
     def _route(self, method):
-        parsed = urlparse(self.path)
+        raw_path = self.path
+        try:
+            raw_path = raw_path.encode("latin-1").decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            pass
+        parsed = urlparse(raw_path)
         path = unquote(parsed.path)
         query = parse_qs(parsed.query)
         length = int(self.headers.get("Content-Length") or 0)
@@ -498,8 +766,15 @@ class Handler(BaseHTTPRequestHandler):
         ip = self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip()
         try:
             if path.startswith("/api/"):
-                status, data = handle(method, path, query, body, self.headers, ip)
-                self._send(status, data)
+                result = handle(method, path, query, body, self.headers, ip)
+                if isinstance(result, BinaryResponse):
+                    self._send(result.status, result.content, result.content_type, result.headers)
+                else:
+                    status, data = result
+                    if isinstance(data, BinaryResponse):
+                        self._send(data.status, data.content, data.content_type, data.headers)
+                    else:
+                        self._send(status, data)
             else:
                 self._serve_static(path)
         except ApiError as e:

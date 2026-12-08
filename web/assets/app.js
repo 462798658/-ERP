@@ -418,7 +418,7 @@
   }
 
   function navigate(path, replace = false) {
-    if (path === state.route) return;
+    if (path === state.route && location.pathname === path) return;
     state.route = path;
     if (replace) history.replaceState({}, '', path);
     else history.pushState({}, '', path);
@@ -446,7 +446,16 @@
       history.replaceState({}, '', path);
     }
     state.route = path;
+    const productForm = path === '/basedata/product/form';
+    if (productForm) state.route = '/basedata/product';
     renderTopbar();
+    if (productForm) {
+      const pm = state.menuByRoute.get('/basedata/product');
+      if (!pm) { renderForbidden(); return; }
+      state.openGroups.add(pm.group_name);
+      renderSidebar();
+      return renderProductFormPage(pm);
+    }
     let menu = state.menuByRoute.get(path);
     if (!menu) {
       // Try canonical route (e.g. /basedata/store/list → /basedata/store)
@@ -462,6 +471,7 @@
     if (path === '/store/pos') return renderPos(menu);
     if (path === '/basedata/store' || path === '/basedata/store/list') return renderStorePage(menu);
     if (path === '/basedata/store/area') return renderAreaPage(menu);
+    if (path === '/basedata/product') return renderProductPage(menu);
     if (path === '/basedata/product/category') return renderCategoryPage(menu);
     return renderPlaceholder(menu);
   }
@@ -1808,6 +1818,1021 @@
       }
     });
   }
+
+  /* === 商品资料 · 列表 === */
+  const MEMBER_LEVELS = [
+    { code: 'LV1', name: '普通会员' }, { code: 'LV2', name: '银卡' },
+    { code: 'LV3', name: '金卡' }, { code: 'LV4', name: '钻石' },
+  ];
+  const PRODUCT_STATUS_META = [
+    { v: 1, text: '正常', cls: 'green' }, { v: 2, text: '新品', cls: 'blue' },
+    { v: 3, text: '冻结', cls: 'orange' }, { v: 4, text: '停购', cls: 'yellow' },
+    { v: 0, text: '停用', cls: 'gray' },
+  ];
+  const PRODUCT_AUDIT_META = [
+    { v: 0, text: '待审核', cls: 'orange' }, { v: 1, text: '通过', cls: 'green' }, { v: 2, text: '驳回', cls: 'red' },
+  ];
+  const PRODUCT_SWITCHES = [
+    ['allowPromotion', '可促销'], ['allowPriceChange', '单品改价/打折'], ['allowOrderDiscount', '整单打折'],
+    ['allowGift', '可赠送'], ['allowSale', '可销售'], ['manageStock', '管理库存'],
+    ['joinPoints', '参与积分'], ['isFresh', '生鲜商品'], ['isFreePrice', '不定价商品'],
+    ['isWeighed', '零售销售称重'], ['excludeCoupon', '不参与优惠券'],
+  ];
+  const PRODUCT_TABS = ['基础信息', '一品多码', '包装单位', '规格商品', '商品图片', '更多信息'];
+  const productView = {
+    selectedCategoryId: 0, keyword: '', status: '', auditStatus: '', page: 1, pageSize: 20,
+    sort: 'created_at', order: 'desc', items: [], total: 0, collapsed: new Set(), categories: [],
+    tableSize: localStorage.getItem('productTableSize') || 'medium',
+  };
+
+  function productBtn(suffix) {
+    return (state.buttonByPage.get('basedata:product:list') || []).some((b) => b.code === `basedata:product:list:${suffix}`);
+  }
+  function productStatusBadge(v) {
+    const m = PRODUCT_STATUS_META.find((x) => x.v === Number(v)) || { text: '未知', cls: 'gray' };
+    return `<span class="type-badge ${m.cls}">${esc(m.text)}</span>`;
+  }
+  function productAuditBadge(v) {
+    const m = PRODUCT_AUDIT_META.find((x) => x.v === Number(v)) || { text: '未知', cls: 'gray' };
+    return `<span class="type-badge ${m.cls}">${esc(m.text)}</span>`;
+  }
+  function productFilterParams(includePage = true) {
+    const params = new URLSearchParams();
+    if (productView.keyword.trim()) params.set('keyword', productView.keyword.trim());
+    if (productView.selectedCategoryId) params.set('categoryId', String(productView.selectedCategoryId));
+    if (productView.status !== '') params.set('status', String(productView.status));
+    if (productView.auditStatus !== '') params.set('auditStatus', String(productView.auditStatus));
+    if (includePage) {
+      params.set('page', String(productView.page));
+      params.set('pageSize', String(productView.pageSize));
+    }
+    params.set('sort', productView.sort);
+    params.set('order', productView.order);
+    return params;
+  }
+
+  async function renderProductPage(menu) {
+    const content = document.getElementById('content');
+    content.innerHTML = `
+      <div class="page">
+        <div class="page-head">
+          <div><div class="eyebrow">${esc(menu.group_name)}</div><h1>商品资料</h1>
+            <p>维护商品基础档案、一品多码、包装单位、规格与图片，支持审核流转、下发门店与批量导入导出。</p></div>
+          <div class="head-actions">
+            <select class="input table-size-select" id="productTableSize">
+              <option value="compact" ${productView.tableSize === 'compact' ? 'selected' : ''}>紧凑</option>
+              <option value="medium" ${productView.tableSize === 'medium' ? 'selected' : ''}>适中</option>
+              <option value="loose" ${productView.tableSize === 'loose' ? 'selected' : ''}>宽松</option>
+            </select>
+            ${productBtn('export') ? `<button class="btn btn-secondary" id="productExport">${icon('archive')}导出</button>` : ''}
+            ${productBtn('import') ? `<button class="btn btn-secondary" id="productImport">${icon('archive')}导入</button>` : ''}
+            ${productBtn('add') ? `<button class="btn btn-primary" id="productAdd">${icon('plus')}新增商品</button>` : ''}
+          </div>
+        </div>
+        <div class="store-layout">
+          <aside class="panel store-tree">
+            <div class="panel-head"><h3>商品分类</h3><span class="sub" id="productTreeCount"></span></div>
+            <div class="store-tree-body" id="productTree"><div class="loading-block"><div class="spinner"></div>正在加载…</div></div>
+          </aside>
+          <section class="panel store-list">
+            <div class="product-filters">
+              <input class="input" id="productKeyword" placeholder="搜索商品名称 / 编码 / 条码" value="${esc(productView.keyword)}">
+              <select class="input" id="productStatusFilter">
+                <option value="">全部状态</option>
+                <option value="1" ${productView.status === '1' ? 'selected' : ''}>正常</option>
+                <option value="2" ${productView.status === '2' ? 'selected' : ''}>新品</option>
+                <option value="3" ${productView.status === '3' ? 'selected' : ''}>冻结</option>
+                <option value="4" ${productView.status === '4' ? 'selected' : ''}>停购</option>
+                <option value="0" ${productView.status === '0' ? 'selected' : ''}>停用</option>
+              </select>
+              <select class="input" id="productAuditFilter">
+                <option value="">全部审核</option>
+                <option value="0" ${productView.auditStatus === '0' ? 'selected' : ''}>待审核</option>
+                <option value="1" ${productView.auditStatus === '1' ? 'selected' : ''}>通过</option>
+                <option value="2" ${productView.auditStatus === '2' ? 'selected' : ''}>驳回</option>
+              </select>
+              <button class="btn btn-primary btn-sm" id="productSearchBtn">查询</button>
+              <button class="btn btn-secondary btn-sm" id="productResetBtn">重置</button>
+            </div>
+            <div id="productTableWrap" class="table-size-${productView.tableSize}"><div class="loading-block"><div class="spinner"></div>正在加载商品…</div></div>
+          </section>
+        </div>
+      </div>`;
+    document.getElementById('productAdd')?.addEventListener('click', () => openProductFormPage(0));
+    document.getElementById('productImport')?.addEventListener('click', openProductImport);
+    document.getElementById('productExport')?.addEventListener('click', exportProducts);
+    const sizeSel = document.getElementById('productTableSize');
+    sizeSel?.addEventListener('change', () => {
+      productView.tableSize = sizeSel.value;
+      localStorage.setItem('productTableSize', productView.tableSize);
+      const wrap = document.getElementById('productTableWrap');
+      if (wrap) wrap.className = `table-size-${productView.tableSize}`;
+    });
+    const kw = document.getElementById('productKeyword');
+    let timer;
+    kw?.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        productView.keyword = kw.value;
+        productView.page = 1;
+        loadProducts();
+      }, 200);
+    });
+    kw?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        clearTimeout(timer);
+        productView.keyword = kw.value;
+        productView.page = 1;
+        loadProducts();
+      }
+    });
+    document.getElementById('productSearchBtn')?.addEventListener('click', () => {
+      productView.keyword = kw?.value || '';
+      productView.status = document.getElementById('productStatusFilter')?.value ?? '';
+      productView.auditStatus = document.getElementById('productAuditFilter')?.value ?? '';
+      productView.page = 1;
+      loadProducts();
+    });
+    document.getElementById('productResetBtn')?.addEventListener('click', () => {
+      productView.keyword = '';
+      productView.status = '';
+      productView.auditStatus = '';
+      productView.selectedCategoryId = 0;
+      productView.page = 1;
+      if (kw) kw.value = '';
+      const sf = document.getElementById('productStatusFilter');
+      const af = document.getElementById('productAuditFilter');
+      if (sf) sf.value = '';
+      if (af) af.value = '';
+      renderProductTree();
+      loadProducts();
+    });
+    await loadProductCategories();
+  }
+
+  async function loadProductCategories() {
+    try {
+      const d = await api('/api/basedata/categories');
+      productView.categories = d.categories || [];
+      if (productView.selectedCategoryId && !productView.categories.some((c) => c.id === productView.selectedCategoryId)) {
+        productView.selectedCategoryId = 0;
+      }
+      renderProductTree();
+      await loadProducts();
+    } catch (err) {
+      const tree = document.getElementById('productTree');
+      if (tree) tree.innerHTML = `<div class="loading-block" style="color:var(--red)">${esc(err.message)}</div>`;
+      const wrap = document.getElementById('productTableWrap');
+      if (wrap) wrap.innerHTML = `<div class="area-empty">${esc(err.message)}</div>`;
+    }
+  }
+
+  function productCategoryNodeHTML(c, depth) {
+    const kids = categoryChildren(c.id, productView.categories);
+    const collapsed = productView.collapsed.has(c.id);
+    return `<div class="area-node">
+      <div class="area-node-row ${productView.selectedCategoryId === c.id ? 'active' : ''}" data-pcat="${c.id}" style="padding-left:${10 + depth * 16}px">
+        ${kids.length ? `<button type="button" class="tree-caret ${collapsed ? '' : 'open'}" data-ptoggle="${c.id}">${icon('chevron')}</button>` : '<span class="tree-caret placeholder"></span>'}
+        <span class="tree-label">[${esc(c.category_code)}]${esc(c.category_name)}</span>
+        <span class="tree-count">${categorySubtree(c.id, productView.categories).length}</span>
+      </div>
+      ${kids.length && !collapsed ? `<div class="area-node-children">${kids.map((k) => productCategoryNodeHTML(k, depth + 1)).join('')}</div>` : ''}
+    </div>`;
+  }
+
+  function renderProductTree() {
+    const tree = document.getElementById('productTree');
+    if (!tree) return;
+    const count = document.getElementById('productTreeCount');
+    if (count) count.textContent = `共 ${productView.categories.length} 个分类`;
+    tree.innerHTML = `<div class="area-node">
+      <div class="area-node-row ${productView.selectedCategoryId === 0 ? 'active' : ''}" data-pcat="0" style="padding-left:10px">
+        <span class="tree-caret placeholder"></span><span class="tree-label">全部分类</span><span class="tree-count">${productView.categories.length}</span>
+      </div>
+      <div class="area-node-children">${categoryChildren(0, productView.categories).map((k) => productCategoryNodeHTML(k, 1)).join('')}</div>
+    </div>`;
+    tree.onclick = (e) => {
+      const caret = e.target.closest('[data-ptoggle]');
+      if (caret) {
+        const id = Number(caret.dataset.ptoggle);
+        if (productView.collapsed.has(id)) productView.collapsed.delete(id);
+        else productView.collapsed.add(id);
+        renderProductTree();
+        return;
+      }
+      const row = e.target.closest('[data-pcat]');
+      if (row) {
+        productView.selectedCategoryId = Number(row.dataset.pcat);
+        productView.page = 1;
+        renderProductTree();
+        loadProducts();
+      }
+    };
+  }
+
+  async function loadProducts() {
+    const wrap = document.getElementById('productTableWrap');
+    if (!wrap) return;
+    wrap.innerHTML = '<div class="loading-block"><div class="spinner"></div>正在加载商品…</div>';
+    try {
+      const d = await api(`/api/basedata/products?${productFilterParams().toString()}`);
+      productView.items = d.items || [];
+      productView.total = Number(d.total || 0);
+      if (Number(d.page)) productView.page = Number(d.page);
+      if (Number(d.pageSize)) productView.pageSize = Number(d.pageSize);
+      if (!productView.items.length && productView.page > 1) {
+        productView.page -= 1;
+        return loadProducts();
+      }
+      renderProductTable();
+    } catch (err) {
+      wrap.innerHTML = `<div class="area-empty" style="padding:36px;text-align:center;color:var(--red)">${esc(err.message)}</div>`;
+    }
+  }
+
+  function productPagerHTML() {
+    const totalPages = Math.max(1, Math.ceil(productView.total / productView.pageSize));
+    const cur = productView.page;
+    let start = Math.max(1, cur - 2);
+    const end = Math.min(totalPages, start + 4);
+    start = Math.max(1, end - 4);
+    let btns = `<button type="button" class="pager-btn" data-page="${cur - 1}" ${cur <= 1 ? 'disabled' : ''}>上一页</button>`;
+    for (let i = start; i <= end; i += 1) {
+      btns += `<button type="button" class="pager-btn ${i === cur ? 'active' : ''}" data-page="${i}">${i}</button>`;
+    }
+    btns += `<button type="button" class="pager-btn" data-page="${cur + 1}" ${cur >= totalPages ? 'disabled' : ''}>下一页</button>`;
+    return `<div class="pager">
+      <span class="pager-info">共 ${num(productView.total)} 条</span>
+      <div class="pager-btns">${btns}</div>
+      <span class="pager-info" style="margin-left:auto">每页
+        <select id="productPageSize">${[20, 50, 100].map((n) => `<option value="${n}" ${productView.pageSize === n ? 'selected' : ''}>${n}</option>`).join('')}</select> 条
+      </span>
+    </div>`;
+  }
+
+  function renderProductTable() {
+    const wrap = document.getElementById('productTableWrap');
+    if (!wrap) return;
+    wrap.className = `table-size-${productView.tableSize}`;
+    const arrow = (k) => (productView.sort === k ? (productView.order === 'asc' ? ' ↑' : ' ↓') : '');
+    const canEdit = productBtn('edit');
+    const canAudit = productBtn('audit');
+    const canIssue = productBtn('issue');
+    const canDel = productBtn('delete');
+    const showOps = canEdit || canAudit || canIssue || canDel;
+    const rows = productView.items;
+    wrap.innerHTML = `<div class="table-wrap"><table class="data">
+      <thead><tr>
+        <th class="sortable" data-psort="code">编码${arrow('code')}</th>
+        <th class="sortable" data-psort="name">名称${arrow('name')}</th>
+        <th>分类</th><th>零售价</th><th>状态</th><th>审核状态</th><th>库存</th>
+        <th class="sortable" data-psort="created_at">创建时间${arrow('created_at')}</th>
+        ${showOps ? '<th class="t-right">操作</th>' : ''}
+      </tr></thead>
+      <tbody>${rows.length ? rows.map((it) => {
+        const audit = Number(it.audit_status ?? it.auditStatus ?? 0);
+        const ops = [
+          canEdit ? `<button class="btn-link" data-pedit="${it.id}">编辑</button>` : '',
+          canAudit && audit === 0 ? `<button class="btn-link" data-paudit="${it.id}">审核</button>` : '',
+          canIssue && audit === 1 ? `<button class="btn-link" data-pissue="${it.id}">下发</button>` : '',
+          canDel ? `<button class="btn-link danger" data-pdel="${it.id}">删除</button>` : '',
+        ].filter(Boolean).join('');
+        return `<tr>
+          <td class="t-strong mono">${esc(it.code || it.product_code || '-')}</td>
+          <td class="t-link">${esc(it.name || it.product_name || '-')}</td>
+          <td>${esc(it.categoryName || it.category_name || it.category_label || it.category || '-')}</td>
+          <td class="t-num">${money(it.retail_price ?? it.retailPrice ?? it.price)}</td>
+          <td>${productStatusBadge(it.status)}</td>
+          <td>${productAuditBadge(audit)}</td>
+          <td class="t-num">${num(it.stock ?? it.qty ?? it.inventory_qty)}</td>
+          <td class="mono">${esc(it.createdAt || it.created_at || '-')}</td>
+          ${showOps ? `<td class="t-right row-ops">${ops}</td>` : ''}
+        </tr>`;
+      }).join('') : `<tr><td colspan="${showOps ? 9 : 8}"><div class="pos-cart-empty">当前筛选条件下暂无商品</div></td></tr>`}</tbody>
+    </table></div>${productPagerHTML()}`;
+    wrap.querySelectorAll('[data-psort]').forEach((th) => th.addEventListener('click', () => {
+      const k = th.dataset.psort;
+      if (productView.sort === k) productView.order = productView.order === 'asc' ? 'desc' : 'asc';
+      else { productView.sort = k; productView.order = 'asc'; }
+      productView.page = 1;
+      loadProducts();
+    }));
+    wrap.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => {
+      const p = Number(b.dataset.page);
+      if (!p || p === productView.page) return;
+      productView.page = p;
+      loadProducts();
+    }));
+    wrap.querySelector('#productPageSize')?.addEventListener('change', (e) => {
+      productView.pageSize = Number(e.target.value) || 20;
+      productView.page = 1;
+      loadProducts();
+    });
+    wrap.querySelectorAll('[data-pedit]').forEach((b) => b.addEventListener('click', () => openProductFormPage(Number(b.dataset.pedit))));
+    wrap.querySelectorAll('[data-paudit]').forEach((b) => b.addEventListener('click', () => openProductAudit(Number(b.dataset.paudit))));
+    wrap.querySelectorAll('[data-pissue]').forEach((b) => b.addEventListener('click', () => openProductIssue(Number(b.dataset.pissue))));
+    wrap.querySelectorAll('[data-pdel]').forEach((b) => b.addEventListener('click', () => deleteProduct(Number(b.dataset.pdel))));
+  }
+
+  async function deleteProduct(id) {
+    const item = productView.items.find((x) => Number(x.id) === id);
+    const label = item ? `「${item.code || item.product_code || ''} ${item.name || item.product_name || ''}」` : '';
+    if (!window.confirm(`确认删除商品${label}？存在库存或被单据引用时无法删除。`)) return;
+    try {
+      await api(`/api/basedata/products/${id}`, { method: 'DELETE' });
+      toast('商品已删除');
+      await loadProducts();
+    } catch (err) { toast(err.message, 'error'); }
+  }
+
+  function openProductAudit(id) {
+    const item = productView.items.find((x) => Number(x.id) === id) || {};
+    const { mask, close } = openModal(`
+      <div class="modal-head"><h3>商品审核</h3><button type="button" class="modal-x" data-close>×</button></div>
+      <form id="productAuditForm" autocomplete="off">
+        <div class="modal-body">
+          <div class="form-error" id="productAuditError"></div>
+          <div class="field"><label>商品</label>
+            <div class="input" style="display:flex;align-items:center;background:#f8fafc">${esc(item.code || '')} · ${esc(item.name || '')}</div></div>
+          <div class="field"><label>审核结果</label>
+            <div style="display:flex;gap:18px;padding:6px 2px">
+              <label class="switch-item" style="flex:0 0 auto"><input type="radio" name="result" value="pass" checked><span>通过</span></label>
+              <label class="switch-item" style="flex:0 0 auto"><input type="radio" name="result" value="reject"><span>驳回</span></label>
+            </div></div>
+          <div class="field"><label>审批意见</label>
+            <textarea class="input" name="remark" rows="3" style="height:auto;padding:10px 12px" placeholder="填写审核意见或驳回原因"></textarea></div>
+        </div>
+        <div class="modal-foot"><button type="button" class="btn btn-secondary" data-close>取消</button>
+          <button type="submit" class="btn btn-primary">提交审核</button></div>
+      </form>`);
+    const form = mask.querySelector('#productAuditForm');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const errBox = mask.querySelector('#productAuditError');
+      const btn = form.querySelector('button[type="submit"]');
+      btn.disabled = true; errBox.classList.remove('show');
+      try {
+        await api(`/api/basedata/products/${id}/audit`, {
+          method: 'POST',
+          body: JSON.stringify({ result: fd.get('result'), remark: String(fd.get('remark') || '') }),
+        });
+        close();
+        toast(fd.get('result') === 'pass' ? '审核已通过' : '已驳回');
+        await loadProducts();
+      } catch (err) {
+        errBox.textContent = err.message; errBox.classList.add('show'); btn.disabled = false;
+      }
+    });
+  }
+
+  async function openProductIssue(id) {
+    const item = productView.items.find((x) => Number(x.id) === id) || {};
+    const { mask, close } = openModal(`
+      <div class="modal-head"><h3>下发门店</h3><button type="button" class="modal-x" data-close>×</button></div>
+      <form id="productIssueForm" autocomplete="off">
+        <div class="modal-body">
+          <div class="form-error" id="productIssueError"></div>
+          <div class="field"><label>商品</label>
+            <div class="input" style="display:flex;align-items:center;background:#f8fafc">${esc(item.code || '')} · ${esc(item.name || '')}</div></div>
+          <div class="field"><label>选择门店</label>
+            <label class="switch-item" style="margin-bottom:8px"><input type="checkbox" id="productIssueAll"><span>全选门店</span></label>
+            <div id="productIssueStores" style="max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:8px">
+              <div class="loading-block" style="padding:20px"><div class="spinner"></div>正在加载门店…</div>
+            </div></div>
+        </div>
+        <div class="modal-foot"><button type="button" class="btn btn-secondary" data-close>取消</button>
+          <button type="submit" class="btn btn-primary">确认下发</button></div>
+      </form>`);
+    const list = mask.querySelector('#productIssueStores');
+    try {
+      const d = await api('/api/basedata/stores');
+      const stores = d.stores || [];
+      list.innerHTML = stores.length ? stores.map((s) => `<label class="switch-item" style="margin:4px 0"><input type="checkbox" data-store="${s.id}"><span>[${esc(s.store_no)}]${esc(s.store_name)}</span></label>`).join('')
+        : '<div class="pos-cart-empty">暂无可下发门店</div>';
+      const all = mask.querySelector('#productIssueAll');
+      all?.addEventListener('change', () => {
+        list.querySelectorAll('[data-store]').forEach((box) => { box.checked = all.checked; });
+      });
+      list.addEventListener('change', () => {
+        const boxes = [...list.querySelectorAll('[data-store]')];
+        if (all) all.checked = boxes.length > 0 && boxes.every((b) => b.checked);
+      });
+    } catch (err) {
+      list.innerHTML = `<div class="pos-cart-empty" style="color:var(--red)">${esc(err.message)}</div>`;
+    }
+    const form = mask.querySelector('#productIssueForm');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const storeIds = [...mask.querySelectorAll('[data-store]')].filter((b) => b.checked).map((b) => Number(b.dataset.store));
+      const errBox = mask.querySelector('#productIssueError');
+      if (!storeIds.length) {
+        errBox.textContent = '请至少选择一家门店'; errBox.classList.add('show'); return;
+      }
+      const btn = form.querySelector('button[type="submit"]');
+      btn.disabled = true; errBox.classList.remove('show');
+      try {
+        await api(`/api/basedata/products/${id}/issue`, { method: 'POST', body: JSON.stringify({ storeIds }) });
+        close();
+        toast(`已下发 ${storeIds.length} 家门店`);
+        await loadProducts();
+      } catch (err) {
+        errBox.textContent = err.message; errBox.classList.add('show'); btn.disabled = false;
+      }
+    });
+  }
+
+  function downloadProductTemplate() {
+    const csv = '\uFEFF商品编码,商品名称,分类编码,条码,单位,零售价,进价,状态,期初库存\nP0001,农夫山泉 550ml,DRINK,6901234567890,瓶,2.00,1.20,正常,100\n';
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = '商品导入模板.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  function openProductImport() {
+    const { mask, close } = openModal(`
+      <div class="modal-head"><h3>批量导入商品</h3><button type="button" class="modal-x" data-close>×</button></div>
+      <form id="productImportForm" autocomplete="off">
+        <div class="modal-body">
+          <div class="form-error" id="productImportError"></div>
+          <div class="field"><label>选择文件（.csv / .txt）</label>
+            <input class="input" type="file" id="productImportFile" accept=".csv,.txt">
+            <div class="hint">选择文件后将自动读取文本内容到下方输入框。</div></div>
+          <div class="field"><label>导入内容</label>
+            <textarea class="input" name="text" rows="8" style="height:auto;padding:10px 12px" placeholder="商品编码,商品名称,分类编码,条码,单位,零售价,进价,状态,期初库存&#10;P0001,农夫山泉 550ml,DRINK,6901234567890,瓶,2.00,1.20,正常,100"></textarea>
+            <div class="hint">每行一条；按商品编码判重，重复自动跳过；导入商品默认待审核。</div>
+            <div class="hint"><button type="button" class="btn-link" id="productTplDownload">下载 CSV 模板</button></div>
+          </div>
+        </div>
+        <div class="modal-foot"><button type="button" class="btn btn-secondary" data-close>取消</button>
+          <button type="submit" class="btn btn-primary">开始导入</button></div>
+      </form>`);
+    mask.querySelector('#productTplDownload')?.addEventListener('click', downloadProductTemplate);
+    const fileInput = mask.querySelector('#productImportFile');
+    fileInput?.addEventListener('change', () => {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => { mask.querySelector('[name="text"]').value = String(reader.result || ''); };
+      reader.readAsText(file, 'utf-8');
+    });
+    const form = mask.querySelector('#productImportForm');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const errBox = mask.querySelector('#productImportError');
+      const btn = form.querySelector('button[type="submit"]');
+      btn.disabled = true; errBox.classList.remove('show');
+      try {
+        const result = await api('/api/basedata/products/import', { method: 'POST', body: JSON.stringify({ text: fd.get('text') }) });
+        close();
+        toast(`新增 ${Number(result.created) || 0} 条，跳过 ${Number(result.skipped) || 0} 条`);
+        (result.errors || []).slice(0, 3).forEach((err) => toast(err, 'error'));
+        await loadProducts();
+      } catch (err) {
+        errBox.textContent = err.message; errBox.classList.add('show'); btn.disabled = false;
+      }
+    });
+  }
+
+  async function exportProducts() {
+    try {
+      const res = await fetch(`/api/basedata/products/export?${productFilterParams(false).toString()}`, {
+        headers: state.token ? { Authorization: `Bearer ${state.token}` } : {},
+      });
+      if (!res.ok) {
+        let msg = `导出失败（${res.status}）`;
+        try { const d = await res.json(); if (d.error) msg = d.error; } catch (e) { /* ignore */ }
+        throw new Error(msg);
+      }
+      const blob = await res.blob();
+      const now = new Date();
+      const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `商品导出_${stamp}.csv`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      toast('导出已开始');
+    } catch (err) { toast(err.message, 'error'); }
+  }
+
+  /* === 商品资料 · 表单 === */
+  function pfField(label, inner, opt = {}) {
+    return `<div class="field${opt.full ? ' full' : ''}"><label>${label}${opt.req ? ' <span class="required">*</span>' : ''}</label>${inner}${opt.hint ? `<div class="hint">${esc(opt.hint)}</div>` : ''}<div class="field-error"></div></div>`;
+  }
+  function pfText(name, value, opt = {}) {
+    const attrs = ['class="input"', `name="${name}"`, `value="${esc(value ?? '')}"`];
+    if (opt.req) attrs.push('data-required="1"');
+    if (opt.num) attrs.push('data-num="1"');
+    if (opt.placeholder) attrs.push(`placeholder="${esc(opt.placeholder)}"`);
+    return `<input ${attrs.join(' ')}>`;
+  }
+  function pfSelect(name, options, value, opt = {}) {
+    const opts = options.map((o) => `<option value="${esc(o.v)}" ${String(o.v) === String(value ?? '') ? 'selected' : ''}>${esc(o.t)}</option>`).join('');
+    return `<select class="input" name="${name}"${opt.req ? ' data-required="1"' : ''}>${opts}</select>`;
+  }
+  function pfPriceGrid(member, wholesale, prefix = 'price') {
+    const cells = MEMBER_LEVELS.map((l) => {
+      const v = member ? member[l.code] : '';
+      return `<div class="price-cell"><label>会员价-${esc(l.name)}</label><input class="input" data-num="1" name="${prefix}_member_${l.code}" value="${esc(v ?? '')}"></div>`;
+    }).join('');
+    return `<div class="price-grid">${cells}<div class="price-cell"><label>批发价</label><input class="input" data-num="1" name="${prefix}_wholesale" value="${esc(wholesale ?? '')}"></div></div>`;
+  }
+  function pfSwitchGrid(values) {
+    return `<div class="switch-grid">${PRODUCT_SWITCHES.map(([k, label]) => `<label class="switch-item"><input type="checkbox" name="${k}" ${values[k] ? 'checked' : ''}><span>${esc(label)}</span></label>`).join('')}</div>`;
+  }
+  function productBarcodeRow(d = {}) {
+    return `<tr>
+      <td><input class="input" data-f="barcode" value="${esc(d.barcode || '')}" placeholder="辅助条码"></td>
+      <td><input class="input" data-f="remark" value="${esc(d.remark || '')}" placeholder="备注"></td>
+      <td class="t-right"><button type="button" class="btn-link danger" data-remove>删除</button></td>
+    </tr>`;
+  }
+  function productUnitRow(d = {}) {
+    const val = (a, b) => esc(d[a] ?? d[b] ?? '');
+    const pr = d.prices || {};
+    const member = pr.member || {};
+    const priceInput = (code, v) => `<input class="input sm" data-num="1" data-price="${code}" value="${esc(v ?? '')}">`;
+    return `<tr>
+      <td><input class="input" data-f="unitName" value="${val('unitName', 'unit_name')}" placeholder="箱"></td>
+      <td><input class="input" data-f="unitBarcode" value="${val('unitBarcode', 'unit_barcode')}" placeholder="条码"></td>
+      <td><input class="input xs" data-num="1" data-f="factor" value="${val('factor', 'factor')}" placeholder="10"></td>
+      <td><input class="input sm" data-f="packName" value="${val('packName', 'pack_name')}"></td>
+      <td><input class="input sm" data-f="packCode" value="${val('packCode', 'pack_code')}"></td>
+      <td><input class="input sm" data-num="1" data-f="costPrice" value="${val('costPrice', 'cost_price')}"></td>
+      <td><input class="input sm" data-num="1" data-f="retailPrice" value="${val('retailPrice', 'retail_price')}"></td>
+      ${MEMBER_LEVELS.map((l) => `<td>${priceInput(l.code, member[l.code])}</td>`).join('')}
+      <td>${priceInput('wholesale', pr.wholesale)}</td>
+      <td class="t-right"><button type="button" class="btn-link danger" data-remove>删除</button></td>
+    </tr>`;
+  }
+  function productSpecRow(d = {}) {
+    const val = (a, b) => esc(d[a] ?? d[b] ?? '');
+    const pr = d.prices || {};
+    const member = pr.member || {};
+    const priceInput = (code, v) => `<input class="input sm" data-num="1" data-price="${code}" value="${esc(v ?? '')}">`;
+    return `<tr>
+      <td><input class="input" data-f="specName" value="${val('specName', 'spec_name')}" placeholder="红色 / XL"></td>
+      <td><input class="input" data-f="specBarcode" value="${val('specBarcode', 'spec_barcode')}"></td>
+      <td><input class="input sm" data-f="specType" value="${val('specType', 'spec_type')}" placeholder="颜色"></td>
+      <td><input class="input sm" data-num="1" data-f="retailPrice" value="${val('retailPrice', 'retail_price')}"></td>
+      ${MEMBER_LEVELS.map((l) => `<td>${priceInput(l.code, member[l.code])}</td>`).join('')}
+      <td>${priceInput('wholesale', pr.wholesale)}</td>
+      <td><input class="input xs" data-num="1" data-f="stockRatio" value="${esc(d.stockRatio ?? d.stock_ratio ?? 100)}"></td>
+      <td style="text-align:center"><input type="radio" name="specDefault" data-f="isDefault" ${d.isDefault ? 'checked' : ''}></td>
+      <td><select class="input sm" data-f="status"><option value="1" ${Number(d.status ?? 1) === 1 ? 'selected' : ''}>启用</option><option value="0" ${Number(d.status) === 0 ? 'selected' : ''}>停用</option></select></td>
+      <td class="t-right"><button type="button" class="btn-link danger" data-remove>删除</button></td>
+    </tr>`;
+  }
+  function productImageSrc(img, productId) {
+    if (img.data) return img.data;
+    const withToken = (u) => `${u}${u.includes('?') ? '&' : '?'}token=${encodeURIComponent(state.token)}`;
+    if (img.url) {
+      if (/^https?:\/\//.test(img.url)) return img.url;
+      if (img.url.startsWith('/api/')) return withToken(img.url);
+      if (img.url.startsWith('/')) return img.url;
+    }
+    const tenant = state.profile?.tenant?.tenant_no || 'demo';
+    const fname = img.filename || (img.path ? String(img.path).split('/').pop() : '') || String(img.url || '').split('/').pop();
+    return withToken(`/api/files/products/${encodeURIComponent(tenant)}/${Number(productId) || 0}/${encodeURIComponent(fname)}`);
+  }
+  function goProductList() {
+    history.pushState({}, '', '/basedata/product');
+    state.route = '/basedata/product';
+    renderSidebar(); renderTopbar(); renderRoute();
+  }
+
+  async function openProductFormPage(productId) {
+    history.pushState({}, '', `/basedata/product/form${productId ? `?id=${productId}` : ''}`);
+    state.route = '/basedata/product';
+    renderSidebar(); renderTopbar(); renderRoute();
+  }
+
+  async function renderProductFormPage(menu) {
+    const content = document.getElementById('content');
+    const productId = Number(new URLSearchParams(location.search).get('id') || 0);
+    content.innerHTML = `<div class="page"><div class="panel"><div class="loading-block"><div class="spinner"></div>正在加载商品表单…</div></div></div>`;
+    let categories = [];
+    let detail = null;
+    let detailResp = {};
+    try {
+      const cd = await api('/api/basedata/categories');
+      categories = cd.categories || [];
+      if (productId) {
+        const resp = await api(`/api/basedata/products/${productId}`);
+        detailResp = resp || {};
+        detail = resp.product || resp;
+      }
+    } catch (err) {
+      content.innerHTML = `<div class="page"><div class="panel"><div class="loading-block" style="color:var(--red)">${esc(err.message)}</div></div></div>`;
+      return;
+    }
+    const p = detail || {};
+    const gv = (...keys) => {
+      for (const k of keys) {
+        if (p[k] !== undefined && p[k] !== null && p[k] !== '') return p[k];
+      }
+      return '';
+    };
+    const snake = (k) => k.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`);
+    const V = (key, def = '') => { const v = gv(key, snake(key)); return v === '' ? def : v; };
+    const prices = (detail && detail.prices) || detailResp.prices || {};
+    const member = prices.member || {};
+    const sw = {};
+    PRODUCT_SWITCHES.forEach(([k]) => {
+      sw[k] = detail ? Number(gv(k, snake(k))) === 1
+        : (['allowPromotion', 'allowPriceChange', 'allowOrderDiscount', 'allowGift', 'allowSale', 'manageStock', 'joinPoints'].includes(k) ? 1 : 0);
+    });
+    const barcodes = (detail && detail.barcodes) || detailResp.barcodes || [];
+    const units = (detail && detail.units) || detailResp.units || [];
+    const specs = (detail && detail.specs) || detailResp.specs || [];
+    let formImages = (((detail && detail.images) || detailResp.images || [])).map((im) => ({
+      id: im.id, url: im.url || '', filename: im.filename || (im.path ? String(im.path).split('/').pop() : '') || '',
+      isMain: !!(im.isMain ?? im.is_main), isNew: false,
+    }));
+    if (formImages.length && !formImages.some((im) => im.isMain)) formImages[0].isMain = true;
+    const dt = (v) => String(v || '').replace(' ', 'T').slice(0, 16);
+    const catOptions = [];
+    const walk = (pid, depth) => categoryChildren(pid, categories).forEach((c) => {
+      catOptions.push({ v: c.id, t: `${'　'.repeat(depth)}[${c.category_code}]${c.category_name}` });
+      walk(c.id, depth + 1);
+    });
+    walk(0, 0);
+    const categorySelect = `<option value="0">请选择分类</option>${catOptions.map((o) => `<option value="${o.v}" ${Number(V('categoryId', 0)) === o.v ? 'selected' : ''}>${esc(o.t)}</option>`).join('')}`;
+    const isFree = !!sw.isFreePrice;
+    const readonlyHTML = detail ? `<div class="form-section-title">维护信息</div>
+      <div class="readonly-grid">
+        <div><span>创建人</span><b>${esc(V('creator', '-'))}</b></div>
+        <div><span>创建时间</span><b>${esc(V('createdAt', '-'))}</b></div>
+        <div><span>修改人</span><b>${esc(V('updater', '-'))}</b></div>
+        <div><span>修改时间</span><b>${esc(V('updatedAt', '-'))}</b></div>
+        <div><span>商品来源</span><b>${esc(V('source', '手工新增'))}</b></div>
+        <div><span>审核人</span><b>${esc(V('auditBy', '-'))}</b></div>
+        <div><span>审核时间</span><b>${esc(V('auditAt', '-'))}</b></div>
+        <div><span>审核意见</span><b>${esc(V('auditRemark', '-'))}</b></div>
+      </div>` : '';
+    const tab1 = `<div class="tab-pane active" data-pane="0">
+      <div class="form-section-title">基础信息</div>
+      <div class="form-grid-2">
+        ${pfField('商品编码', pfText('code', V('code'), { req: true, placeholder: '如 P0001' }), { req: true })}
+        ${pfField('商品名称', pfText('name', V('name'), { req: true }), { req: true })}
+        ${pfField('主条码', pfText('barcode', V('barcode')))}
+        ${pfField('品牌', pfText('brand', V('brand')))}
+        ${pfField('基本单位', pfText('unit', V('unit'), { req: true, placeholder: '个 / 盒 / 瓶' }), { req: true })}
+        ${pfField('规格描述', pfText('specText', V('specText'), { placeholder: '如 500ml' }))}
+        ${pfField('商品状态', pfSelect('status', PRODUCT_STATUS_META.map((m) => ({ v: m.v, t: m.text })), V('status', 1)))}
+        ${pfField('期初库存', pfText('initStock', V('initStock', 0), { num: true }))}
+      </div>
+      <div class="field"><label>分类 <span class="required">*</span></label>
+        <input class="input" id="pfCategoryFilter" placeholder="输入关键字过滤分类" autocomplete="off">
+        <select class="input" name="categoryId" data-required="1" style="margin-top:8px">${categorySelect}</select>
+        <div class="field-error"></div>
+      </div>
+      <div class="form-grid-2">
+        ${pfField('零售价', pfText('retailPrice', V('retailPrice'), { req: !isFree, num: true, placeholder: '0.00' }), { req: !isFree })}
+        ${pfField('进价', pfText('costPrice', V('costPrice'), { num: true, placeholder: '0.00' }))}
+        ${pfField('积分方式', pfSelect('pointsMode', [{ v: 'AMOUNT', t: '按金额' }, { v: 'QTY', t: '按数量' }], V('pointsMode', 'AMOUNT')))}
+        ${pfField('每单位积分值', pfText('pointsRate', V('pointsRate'), { num: true }))}
+      </div>
+      ${pfField('积分规则说明', pfText('pointsRemark', V('pointsRemark'), { placeholder: '如：每消费 1 元积 1 分' }))}
+      <div class="form-grid-2">
+        ${pfField('物流模式', pfSelect('logisticsMode', [{ v: 'CENTRAL', t: '统配' }, { v: 'DIRECT', t: '直配' }, { v: 'SELF', t: '自采' }, { v: 'CROSS', t: '越库' }], V('logisticsMode', 'CENTRAL')))}
+        ${pfField('存储方式', pfSelect('storageMode', [{ v: 'NORMAL', t: '常温' }, { v: 'COLD', t: '冷藏' }, { v: 'FROZEN', t: '冷冻' }], V('storageMode', 'NORMAL')))}
+      </div>
+      <div class="form-section-title">零售控制</div>
+      ${pfSwitchGrid(sw)}
+      <div class="form-section-title">价格体系</div>
+      ${pfPriceGrid(member, prices.wholesale)}
+    </div>`;
+    const tab2 = `<div class="tab-pane" data-pane="1">
+      <div class="form-section-title">一品多码</div>
+      <p class="muted" style="font-size:12px;margin:0 0 10px">辅助条码用于同一商品的多条码识别，需全局唯一。</p>
+      <div class="dyn-scroll"><table class="data dyn-table">
+        <thead><tr><th>辅助条码 <span class="required">*</span></th><th>备注</th><th class="t-right">操作</th></tr></thead>
+        <tbody id="pfBarcodeRows">${barcodes.map((b) => productBarcodeRow(b)).join('')}</tbody>
+      </table></div>
+      <button type="button" class="btn btn-secondary btn-sm" id="pfAddBarcode">${icon('plus')}添加条码</button>
+    </div>`;
+    const tab3 = `<div class="tab-pane" data-pane="2">
+      <div class="form-section-title">包装单位</div>
+      <p class="muted" style="font-size:12px;margin:0 0 10px">换算率相对基本单位，需大于 0；同一商品包装单位不可重复。</p>
+      <div class="dyn-scroll"><table class="data dyn-table">
+        <thead><tr><th>包装单位 <span class="required">*</span></th><th>包装条码</th><th>换算率 <span class="required">*</span></th><th>包装名称</th><th>包装自编码</th>
+          <th>包装进价</th><th>包装售价</th>${MEMBER_LEVELS.map((l) => `<th>${esc(l.name)}</th>`).join('')}<th>批发价</th><th class="t-right">操作</th></tr></thead>
+        <tbody id="pfUnitRows">${units.map((u) => productUnitRow(u)).join('')}</tbody>
+      </table></div>
+      <button type="button" class="btn btn-secondary btn-sm" id="pfAddUnit">${icon('plus')}添加包装单位</button>
+    </div>`;
+    const tab4 = `<div class="tab-pane" data-pane="3">
+      <div class="form-section-title">规格商品</div>
+      <p class="muted" style="font-size:12px;margin:0 0 10px">规格不绑定辅助条码与包装单位；默认规格有且仅有一条。</p>
+      <div class="dyn-scroll"><table class="data dyn-table">
+        <thead><tr><th>规格名称 <span class="required">*</span></th><th>规格条码</th><th>规格类型</th><th>零售价</th>
+          ${MEMBER_LEVELS.map((l) => `<th>${esc(l.name)}</th>`).join('')}<th>批发价</th><th>扣减比例</th><th>默认</th><th>状态</th><th class="t-right">操作</th></tr></thead>
+        <tbody id="pfSpecRows">${specs.map((s) => productSpecRow(s)).join('')}</tbody>
+      </table></div>
+      <button type="button" class="btn btn-secondary btn-sm" id="pfAddSpec">${icon('plus')}添加规格</button>
+    </div>`;
+    const tab5 = `<div class="tab-pane" data-pane="4">
+      <div class="form-section-title">商品图片</div>
+      <p class="muted" style="font-size:12px;margin:0 0 12px">单商品最多 5 张，单张 ≤2MB，支持 jpg / jpeg / bmp / png，建议尺寸 600–1024px。</p>
+      <div class="image-grid" id="pfImageGrid"></div>
+      <input type="file" id="pfImageInput" accept=".jpg,.jpeg,.bmp,.png,image/jpeg,image/png,image/bmp" multiple style="display:none">
+      <button type="button" class="btn btn-secondary btn-sm" id="pfAddImage">${icon('plus')}上传图片</button>
+    </div>`;
+    const tab6 = `<div class="tab-pane" data-pane="5">
+      <div class="form-section-title">营业设置</div>
+      <div class="form-grid-2">
+        ${pfField('提成方式', pfText('commissionMode', V('commissionMode')))}
+        ${pfField('进项税率（%）', pfText('taxInRate', V('taxInRate'), { num: true }))}
+        ${pfField('销项税率（%）', pfText('taxOutRate', V('taxOutRate'), { num: true }))}
+        ${pfField('促销联营扣率（%）', pfText('promoJointRate', V('promoJointRate'), { num: true }))}
+      </div>
+      <div class="form-section-title">促销信息</div>
+      <div class="form-grid-2">
+        ${pfField('促销价', pfText('promoPrice', V('promoPrice'), { num: true }))}
+        ${pfField('促销进价', pfText('promoCost', V('promoCost'), { num: true }))}
+        ${pfField('促销开始时间', `<input class="input" type="datetime-local" name="promoStart" value="${esc(dt(V('promoStart')))}">`)}
+        ${pfField('促销结束时间', `<input class="input" type="datetime-local" name="promoEnd" value="${esc(dt(V('promoEnd')))}">`)}
+      </div>
+      <label class="switch-item" style="margin-bottom:6px"><input type="checkbox" name="joinSpecialDiscount" ${Number(V('joinSpecialDiscount', 1)) === 1 ? 'checked' : ''}><span>参与特价折扣</span></label>
+      <div class="form-section-title">仓储与物理属性</div>
+      <div class="form-grid-2">
+        ${pfField('库存下限', pfText('stockMin', V('stockMin'), { num: true }))}
+        ${pfField('库存上限', pfText('stockMax', V('stockMax'), { num: true }))}
+        ${pfField('重量', pfText('weight', V('weight'), { num: true }))}
+        ${pfField('皮重', pfText('tareWeight', V('tareWeight'), { num: true }))}
+        ${pfField('包装数量', pfText('packQty', V('packQty'), { num: true }))}
+        ${pfField('保质期数值', pfText('shelfLifeValue', V('shelfLifeValue'), { num: true }))}
+        ${pfField('保质期单位', pfSelect('shelfLifeUnit', [{ v: 'DAY', t: '天' }, { v: 'MONTH', t: '月' }], V('shelfLifeUnit', 'DAY')))}
+        ${pfField('货架号', pfText('shelfNo', V('shelfNo')))}
+        ${pfField('托盘底数', pfText('palletBase', V('palletBase'), { num: true }))}
+        ${pfField('托盘层数', pfText('palletLayer', V('palletLayer'), { num: true }))}
+        ${pfField('托盘存数', pfText('palletQty', V('palletQty'), { num: true }))}
+        ${pfField('批发起订量', pfText('wholesaleMinQty', V('wholesaleMinQty'), { num: true }))}
+      </div>
+      ${pfField('产品说明', `<textarea class="input" name="description" rows="4" style="height:auto;padding:10px 12px">${esc(V('description'))}</textarea>`)}
+      ${readonlyHTML}
+    </div>`;
+    const tabsHTML = PRODUCT_TABS.map((t, i) => `<button type="button" data-tab="${i}" class="${i === 0 ? 'active' : ''}">${esc(t)}</button>`).join('');
+    const canSave = productBtn(productId ? 'edit' : 'add');
+    content.innerHTML = `<div class="page">
+      <div class="page-head">
+        <div><button class="btn btn-link" id="pfBack">${icon('chevron', 'chev-l')}返回列表</button>
+          <div class="eyebrow" style="margin-top:8px">${esc(menu.group_name)} / 商品资料</div>
+          <h1>${productId ? '编辑商品' : '新增商品'}</h1>
+          <p>${productId ? `商品编码：${esc(V('code', '-'))} · 维护 6 个 Tab 的完整商品档案。` : '填写商品基础信息与价格体系，业务规则由后端二次校验。'}</p></div>
+        <div class="head-actions">
+          <button class="btn btn-secondary" id="pfCancel">取消</button>
+          ${canSave ? `<button class="btn btn-primary" id="pfSave">${icon('check')}保存</button>` : ''}
+        </div>
+      </div>
+      <div class="panel" id="productFormRoot">
+        <div class="product-tabs" id="pfTabs">${tabsHTML}</div>
+        ${tab1}${tab2}${tab3}${tab4}${tab5}${tab6}
+      </div>
+    </div>`;
+    const root = document.getElementById('productFormRoot');
+    let dirty = false;
+    const tabBtns = [...root.querySelectorAll('#pfTabs [data-tab]')];
+    const panes = [...root.querySelectorAll('[data-pane]')];
+    const activateTab = (i) => {
+      tabBtns.forEach((b) => b.classList.toggle('active', Number(b.dataset.tab) === i));
+      panes.forEach((pn) => pn.classList.toggle('active', Number(pn.dataset.pane) === i));
+    };
+    tabBtns.forEach((b) => b.addEventListener('click', () => activateTab(Number(b.dataset.tab))));
+    root.addEventListener('input', (e) => {
+      dirty = true;
+      const t = e.target;
+      if (t.matches('[data-num]')) {
+        const cleaned = t.value.replace(/[^\d.]/g, '').replace(/^(\d*\.?\d*).*$/, '$1');
+        if (cleaned !== t.value) t.value = cleaned;
+      }
+    });
+    root.addEventListener('change', () => { dirty = true; });
+    root.addEventListener('click', (e) => {
+      const rm = e.target.closest('[data-remove]');
+      if (rm) {
+        rm.closest('tr')?.remove();
+        dirty = true;
+      }
+    });
+    root.querySelector('#pfAddBarcode')?.addEventListener('click', () => {
+      root.querySelector('#pfBarcodeRows').insertAdjacentHTML('beforeend', productBarcodeRow({}));
+      dirty = true;
+    });
+    root.querySelector('#pfAddUnit')?.addEventListener('click', () => {
+      root.querySelector('#pfUnitRows').insertAdjacentHTML('beforeend', productUnitRow({}));
+      dirty = true;
+    });
+    root.querySelector('#pfAddSpec')?.addEventListener('click', () => {
+      root.querySelector('#pfSpecRows').insertAdjacentHTML('beforeend', productSpecRow({}));
+      dirty = true;
+    });
+    const catFilter = root.querySelector('#pfCategoryFilter');
+    const catSel = root.querySelector('[name="categoryId"]');
+    catFilter?.addEventListener('input', () => {
+      const q = catFilter.value.trim().toLowerCase();
+      [...catSel.options].forEach((o, i) => { if (i > 0) o.hidden = !!q && !o.textContent.toLowerCase().includes(q); });
+    });
+    const freeBox = root.querySelector('[name="isFreePrice"]');
+    const retailInput = root.querySelector('[name="retailPrice"]');
+    const syncFree = () => {
+      if (!retailInput) return;
+      if (freeBox && freeBox.checked) retailInput.removeAttribute('data-required');
+      else retailInput.setAttribute('data-required', '1');
+    };
+    freeBox?.addEventListener('change', syncFree);
+    const manageBox = root.querySelector('[name="manageStock"]');
+    const syncStock = () => {
+      const on = manageBox ? manageBox.checked : true;
+      ['stockMin', 'stockMax'].forEach((n) => {
+        const el = root.querySelector(`[name="${n}"]`);
+        if (el) el.disabled = !on;
+      });
+    };
+    manageBox?.addEventListener('change', syncStock);
+    syncStock();
+    const imageGrid = root.querySelector('#pfImageGrid');
+    const ensureMain = () => {
+      if (formImages.length && !formImages.some((im) => im.isMain)) formImages[0].isMain = true;
+    };
+    const renderImages = () => {
+      imageGrid.innerHTML = formImages.length ? formImages.map((im, i) => `
+        <div class="image-item">
+          <img src="${esc(productImageSrc(im, productId))}" alt="${esc(im.filename || '商品图片')}">
+          <button type="button" class="image-remove" data-img-remove="${i}" title="删除">×</button>
+          <label class="image-main"><input type="radio" name="imgMain" data-img-main="${i}" ${im.isMain ? 'checked' : ''}>主图</label>
+        </div>`).join('') : '<div class="pos-cart-empty" style="grid-column:1/-1;border:1px dashed var(--line-strong);border-radius:10px">暂未上传图片</div>';
+    };
+    renderImages();
+    imageGrid.addEventListener('click', (e) => {
+      const rm = e.target.closest('[data-img-remove]');
+      if (!rm) return;
+      formImages.splice(Number(rm.dataset.imgRemove), 1);
+      ensureMain();
+      renderImages();
+      dirty = true;
+    });
+    imageGrid.addEventListener('change', (e) => {
+      if (!e.target.matches('[data-img-main]')) return;
+      const idx = Number(e.target.dataset.imgMain);
+      formImages.forEach((im, i) => { im.isMain = i === idx; });
+      renderImages();
+      dirty = true;
+    });
+    const imageInput = root.querySelector('#pfImageInput');
+    root.querySelector('#pfAddImage')?.addEventListener('click', () => imageInput.click());
+    imageInput?.addEventListener('change', async () => {
+      const files = [...imageInput.files];
+      imageInput.value = '';
+      for (const file of files) {
+        if (formImages.length >= 5) { toast('单商品最多上传 5 张图片', 'error'); break; }
+        const ext = (file.name.split('.').pop() || '').toLowerCase();
+        if (!['jpg', 'jpeg', 'bmp', 'png'].includes(ext)) { toast(`${file.name} 格式不支持`, 'error'); continue; }
+        if (file.size > 2 * 1024 * 1024) { toast(`${file.name} 超过 2MB`, 'error'); continue; }
+        const data = await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.readAsDataURL(file);
+        });
+        formImages.push({ filename: file.name, data, isMain: formImages.length === 0, isNew: true });
+      }
+      dirty = true;
+      renderImages();
+    });
+    const leave = () => {
+      if (dirty && !window.confirm('有未保存的内容，确认离开？')) return;
+      goProductList();
+    };
+    document.getElementById('pfBack')?.addEventListener('click', leave);
+    document.getElementById('pfCancel')?.addEventListener('click', leave);
+    document.getElementById('pfSave')?.addEventListener('click', () => { saveProductForm(root, productId, detail, formImages, panes); });
+  }
+
+  function saveProductForm(root, productId, detail, formImages, panes) {
+    const q = (n) => root.querySelector(`[name="${n}"]`);
+    const sval = (n) => String(q(n)?.value ?? '').trim();
+    const n0 = (n) => { const v = sval(n); return v === '' ? 0 : Number(v); };
+    const rowVal = (tr, f) => String(tr.querySelector(`[data-f="${f}"]`)?.value ?? '').trim();
+    const rowPrice = (tr, code) => { const v = tr.querySelector(`[data-price="${code}"]`)?.value ?? ''; return v === '' ? 0 : Number(v); };
+    let firstBad = null;
+    let firstMsg = '';
+    const markBad = (el, msg) => {
+      if (!el) return;
+      el.classList.add('invalid');
+      const field = el.closest('.field');
+      if (field) {
+        field.classList.add('invalid');
+        const fe = field.querySelector('.field-error');
+        if (fe) fe.textContent = msg;
+      }
+      if (!firstBad) { firstBad = el; firstMsg = msg; }
+    };
+    root.querySelectorAll('.invalid').forEach((el) => el.classList.remove('invalid'));
+    root.querySelectorAll('.field.invalid').forEach((el) => el.classList.remove('invalid'));
+    root.querySelectorAll('.field-error').forEach((el) => { el.textContent = ''; });
+    const free = !!q('isFreePrice')?.checked;
+    root.querySelectorAll('[data-required]').forEach((el) => {
+      if (el.name === 'retailPrice' && free) return;
+      const v = String(el.value ?? '').trim();
+      if (!v || (el.name === 'categoryId' && v === '0')) markBad(el, '请填写该项');
+    });
+    root.querySelectorAll('#pfBarcodeRows tr').forEach((tr) => {
+      const inp = tr.querySelector('[data-f="barcode"]');
+      if (inp && !inp.value.trim()) markBad(inp, '辅助条码必填');
+    });
+    root.querySelectorAll('#pfUnitRows tr').forEach((tr) => {
+      const name = tr.querySelector('[data-f="unitName"]');
+      const factor = tr.querySelector('[data-f="factor"]');
+      if (name && !name.value.trim()) markBad(name, '包装单位必填');
+      if (factor && !(Number(factor.value) > 0)) markBad(factor, '换算率需大于 0');
+    });
+    root.querySelectorAll('#pfSpecRows tr').forEach((tr) => {
+      const name = tr.querySelector('[data-f="specName"]');
+      const ratio = tr.querySelector('[data-f="stockRatio"]');
+      if (name && !name.value.trim()) markBad(name, '规格名称必填');
+      if (ratio && (Number(ratio.value) < 0 || Number(ratio.value) > 100)) markBad(ratio, '扣减比例需在 0-100 之间');
+    });
+    if (firstBad) {
+      const pane = firstBad.closest('[data-pane]');
+      if (pane) {
+        const idx = Number(pane.dataset.pane);
+        panes.forEach((pn) => pn.classList.toggle('active', Number(pn.dataset.pane) === idx));
+        const tabBtn = root.querySelector(`#pfTabs [data-tab="${idx}"]`);
+        root.querySelectorAll('#pfTabs [data-tab]').forEach((b) => b.classList.toggle('active', b === tabBtn));
+      }
+      firstBad.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      toast(firstMsg || '请完善必填项', 'error');
+      return;
+    }
+    const switchPayload = {};
+    PRODUCT_SWITCHES.forEach(([k]) => { switchPayload[k] = q(k)?.checked ? 1 : 0; });
+    const member = {};
+    MEMBER_LEVELS.forEach((l) => { member[l.code] = n0(`price_member_${l.code}`); });
+    const barcodes = [...root.querySelectorAll('#pfBarcodeRows tr')].map((tr) => ({
+      barcode: rowVal(tr, 'barcode'), remark: rowVal(tr, 'remark'),
+    }));
+    const units = [...root.querySelectorAll('#pfUnitRows tr')].map((tr) => {
+      const rowMember = {};
+      MEMBER_LEVELS.forEach((l) => { rowMember[l.code] = rowPrice(tr, l.code); });
+      return {
+        unitName: rowVal(tr, 'unitName'), unitBarcode: rowVal(tr, 'unitBarcode'),
+        factor: Number(rowVal(tr, 'factor') || 0), packName: rowVal(tr, 'packName'), packCode: rowVal(tr, 'packCode'),
+        costPrice: Number(rowVal(tr, 'costPrice') || 0), retailPrice: Number(rowVal(tr, 'retailPrice') || 0),
+        prices: { member: rowMember, wholesale: rowPrice(tr, 'wholesale') },
+      };
+    });
+    const specs = [...root.querySelectorAll('#pfSpecRows tr')].map((tr) => {
+      const rowMember = {};
+      MEMBER_LEVELS.forEach((l) => { rowMember[l.code] = rowPrice(tr, l.code); });
+      return {
+        specName: rowVal(tr, 'specName'), specBarcode: rowVal(tr, 'specBarcode'), specType: rowVal(tr, 'specType'),
+        retailPrice: Number(rowVal(tr, 'retailPrice') || 0), stockRatio: Number(rowVal(tr, 'stockRatio') || 0),
+        isDefault: !!tr.querySelector('[data-f="isDefault"]')?.checked,
+        status: Number(rowVal(tr, 'status') || 1),
+        prices: { member: rowMember, wholesale: rowPrice(tr, 'wholesale') },
+      };
+    });
+    const payload = {
+      code: sval('code'), name: sval('name'), categoryId: Number(sval('categoryId') || 0),
+      barcode: sval('barcode'), brand: sval('brand'), unit: sval('unit'), specText: sval('specText'),
+      status: Number(sval('status') || 1), initStock: n0('initStock'),
+      pointsMode: sval('pointsMode'), pointsRate: n0('pointsRate'), pointsRemark: sval('pointsRemark'),
+      logisticsMode: sval('logisticsMode'), storageMode: sval('storageMode'),
+      retailPrice: n0('retailPrice'), costPrice: n0('costPrice'),
+      ...switchPayload,
+      commissionMode: sval('commissionMode'), taxInRate: n0('taxInRate'), taxOutRate: n0('taxOutRate'),
+      promoPrice: n0('promoPrice'), promoCost: n0('promoCost'), promoStart: sval('promoStart'), promoEnd: sval('promoEnd'),
+      promoJointRate: n0('promoJointRate'), joinSpecialDiscount: q('joinSpecialDiscount')?.checked ? 1 : 0,
+      stockMin: n0('stockMin'), stockMax: n0('stockMax'), weight: n0('weight'), tareWeight: n0('tareWeight'),
+      packQty: n0('packQty'), shelfLifeValue: n0('shelfLifeValue'), shelfLifeUnit: sval('shelfLifeUnit'),
+      shelfNo: sval('shelfNo'), palletBase: n0('palletBase'), palletLayer: n0('palletLayer'), palletQty: n0('palletQty'),
+      wholesaleMinQty: n0('wholesaleMinQty'), description: sval('description'),
+      source: detail ? (detail.source || '手工新增') : '手工新增',
+      prices: { member, wholesale: n0('price_wholesale') },
+      barcodes, units, specs,
+      images: formImages.map((im) => (im.id ? { id: im.id, url: im.url, isMain: !!im.isMain } : { filename: im.filename, data: im.data, isMain: !!im.isMain })),
+    };
+    if (detail) payload.version = Number(detail.version) || 1;
+    const btn = document.getElementById('pfSave');
+    if (btn) btn.disabled = true;
+    api(productId ? `/api/basedata/products/${productId}` : '/api/basedata/products', {
+      method: productId ? 'PUT' : 'POST',
+      body: JSON.stringify(payload),
+    }).then(() => {
+      toast('商品已保存');
+      goProductList();
+    }).catch((err) => {
+      toast(err.message, 'error');
+      if (btn) btn.disabled = false;
+    });
+  }
+
 
   /* 语法提示：本文件使用原生 JS SPA 架构，无 TypeScript */
   function clientLabel() {
