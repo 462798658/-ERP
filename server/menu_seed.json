@@ -2700,6 +2700,22 @@
       ]
     },
     {
+      "name": "复制并新增商品",
+      "code": "basedata:product:list:clone",
+      "page_code": "basedata:product:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "批量修改商品",
+      "code": "basedata:product:list:batch",
+      "page_code": "basedata:product:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
       "name": "新增分类",
       "code": "basedata:product:category:add",
       "page_code": "basedata:product:category",
@@ -2815,6 +2831,54 @@
       "name": "批量导入区域",
       "code": "basedata:store:area:import",
       "page_code": "basedata:store:area",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "新增货商",
+      "code": "basedata:supplier:list:add",
+      "page_code": "basedata:supplier:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "编辑货商",
+      "code": "basedata:supplier:list:edit",
+      "page_code": "basedata:supplier:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "删除货商",
+      "code": "basedata:supplier:list:delete",
+      "page_code": "basedata:supplier:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "新增品牌",
+      "code": "basedata:brand:list:add",
+      "page_code": "basedata:brand:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "编辑品牌",
+      "code": "basedata:brand:list:edit",
+      "page_code": "basedata:brand:list",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "删除品牌",
+      "code": "basedata:brand:list:delete",
+      "page_code": "basedata:brand:list",
       "roles": [
         "HQ_OPERATOR"
       ]

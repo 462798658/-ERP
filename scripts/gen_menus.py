@@ -292,6 +292,8 @@ BUTTONS = [
     ("删除商品", "basedata:product:list:delete", ["HQ_OPERATOR"]),
     ("批量导入商品", "basedata:product:list:import", ["HQ_OPERATOR"]),
     ("导出商品", "basedata:product:list:export", ["HQ_OPERATOR"]),
+    ("复制并新增商品", "basedata:product:list:clone", ["HQ_OPERATOR"]),
+    ("批量修改商品", "basedata:product:list:batch", ["HQ_OPERATOR"]),
     ("新增分类", "basedata:product:category:add", ["HQ_OPERATOR"]),
     ("编辑分类", "basedata:product:category:edit", ["HQ_OPERATOR"]),
     ("删除分类", "basedata:product:category:delete", ["HQ_OPERATOR"]),
@@ -307,6 +309,14 @@ BUTTONS = [
     ("编辑区域", "basedata:store:area:edit", ["HQ_OPERATOR"]),
     ("删除区域", "basedata:store:area:delete", ["HQ_OPERATOR"]),
     ("批量导入区域", "basedata:store:area:import", ["HQ_OPERATOR"]),
+    # 货商档案
+    ("新增货商", "basedata:supplier:list:add", ["HQ_OPERATOR"]),
+    ("编辑货商", "basedata:supplier:list:edit", ["HQ_OPERATOR"]),
+    ("删除货商", "basedata:supplier:list:delete", ["HQ_OPERATOR"]),
+    # 品牌档案
+    ("新增品牌", "basedata:brand:list:add", ["HQ_OPERATOR"]),
+    ("编辑品牌", "basedata:brand:list:edit", ["HQ_OPERATOR"]),
+    ("删除品牌", "basedata:brand:list:delete", ["HQ_OPERATOR"]),
     ("编辑门店价格", "basedata:store:price:edit", ["HQ_OPERATOR"]),
     ("新增促销计划", "retail:promo:plan:add", ["HQ_OPERATOR"]),
     ("新增折扣码", "retail:promo:discount-code:add", ["HQ_OPERATOR"]),

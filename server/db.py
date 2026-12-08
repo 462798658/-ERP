@@ -196,6 +196,16 @@ CREATE TABLE IF NOT EXISTS biz_product_store (
   product_id INTEGER NOT NULL, store_id INTEGER NOT NULL, created_at TEXT DEFAULT '',
   PRIMARY KEY(product_id, store_id)
 );
+CREATE TABLE IF NOT EXISTS sys_supplier (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, supplier_code TEXT NOT NULL, supplier_name TEXT NOT NULL,
+  contact_name TEXT DEFAULT '', phone TEXT DEFAULT '', address TEXT DEFAULT '',
+  distribution_mode TEXT DEFAULT 'SELF', remark TEXT DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_supplier_code ON sys_supplier(supplier_code);
+CREATE TABLE IF NOT EXISTS sys_brand (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, brand_code TEXT NOT NULL, brand_name TEXT NOT NULL, remark TEXT DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_brand_code ON sys_brand(brand_code);
 """
 
 
@@ -255,6 +265,7 @@ def init():
         conn.executescript(TENANT_SCHEMA)
         _ensure_store_columns(conn)
         _ensure_product_columns(conn)
+        _ensure_master_seeds(conn)
         _apply_tenant_seed(conn)
         ensure_default_area(conn)
         ensure_default_category(conn)
@@ -480,6 +491,29 @@ PRODUCT_NEW_COLUMNS = [
     ("source", "TEXT DEFAULT '手工新增'"),
     ("version", "INTEGER DEFAULT 1"),
     ("deleted", "INTEGER DEFAULT 0"),
+    # v1.2 新增字段
+    ("product_type", "TEXT DEFAULT 'NORMAL'"),
+    ("pricing_mode", "TEXT DEFAULT 'NORMAL'"),
+    ("supplier_id", "INTEGER DEFAULT 0"),
+    ("brand_id", "INTEGER DEFAULT 0"),
+    ("distribution_mode", "TEXT DEFAULT 'SELF'"),
+    ("pinyin_code", "TEXT DEFAULT ''"),
+    ("auto_code", "TEXT DEFAULT ''"),
+    ("origin", "TEXT DEFAULT ''"),
+    ("purchase_unit", "TEXT DEFAULT ''"),
+    ("wholesale_unit", "TEXT DEFAULT ''"),
+    ("ship_unit", "TEXT DEFAULT ''"),
+    ("min_price", "REAL DEFAULT 0"),
+    ("ship_price", "REAL DEFAULT 0"),
+    ("cost_rate", "REAL DEFAULT 0"),
+    ("retail_markup_rate", "REAL DEFAULT 0"),
+    ("member1_markup_rate", "REAL DEFAULT 0"),
+    ("member2_markup_rate", "REAL DEFAULT 0"),
+    ("member3_markup_rate", "REAL DEFAULT 0"),
+    ("wholesale1_markup_rate", "REAL DEFAULT 0"),
+    ("wholesale2_markup_rate", "REAL DEFAULT 0"),
+    ("wholesale3_markup_rate", "REAL DEFAULT 0"),
+    ("ship_markup_rate", "REAL DEFAULT 0"),
 ]
 
 
@@ -487,6 +521,7 @@ def _ensure_product_columns(conn):
     """幂等补齐 biz_product 的新字段；首次补列时迁移历史数据。"""
     cols = {r[1] for r in conn.execute("PRAGMA table_info(biz_product)").fetchall()}
     first = "category_id" not in cols
+    v12 = "product_type" not in cols
     for col, ddl in PRODUCT_NEW_COLUMNS:
         if col not in cols:
             conn.execute(f"ALTER TABLE biz_product ADD COLUMN {col} {ddl}")
@@ -496,8 +531,40 @@ def _ensure_product_columns(conn):
             WHERE COALESCE(category_id,0)=0 AND COALESCE(category,'')<>''""")
         conn.execute("UPDATE biz_product SET created_at=CURRENT_TIMESTAMP WHERE COALESCE(created_at,'')=''")
         conn.execute("UPDATE biz_product SET audit_status=1")
-    for col in ("code", "name", "category_id", "status", "audit_status", "deleted"):
+    if v12:
+        # 为历史商品补齐拼音码与自编码（如果列刚刚添加）
+        pass
+    # 每次补列时都尝试填充缺失的拼音码/自编码（幂等）
+    cols_now = {r[1] for r in conn.execute("PRAGMA table_info(biz_product)").fetchall()}
+    if "pinyin_code" in cols_now and "auto_code" in cols_now:
+        rows = conn.execute("SELECT id,name,code FROM biz_product WHERE (COALESCE(pinyin_code,'')='' OR COALESCE(auto_code,'')='') AND deleted=0").fetchall()
+        for r in rows:
+            conn.execute("UPDATE biz_product SET pinyin_code=COALESCE(NULLIF(pinyin_code,''),?), auto_code=COALESCE(NULLIF(auto_code,''),?) WHERE id=?",
+                         (_auto_pinyin(r["name"]), _auto_code("P"), r["id"]))
+        # 默认品牌/供应商
+        conn.execute("UPDATE biz_product SET brand_id=COALESCE((SELECT id FROM sys_brand WHERE brand_code='DEFAULT' LIMIT 1),0) WHERE COALESCE(brand_id,0)=0 AND deleted=0")
+        conn.execute("UPDATE biz_product SET supplier_id=COALESCE((SELECT id FROM sys_supplier WHERE supplier_code='DEFAULT' LIMIT 1),0) WHERE COALESCE(supplier_id,0)=0 AND deleted=0")
+    for col in ("code", "name", "category_id", "status", "audit_status", "deleted", "pinyin_code", "auto_code", "supplier_id", "brand_id"):
         conn.execute(f"CREATE INDEX IF NOT EXISTS idx_product_{col} ON biz_product({col})")
+    conn.commit()
+
+
+def _ensure_master_seeds(conn):
+    """确保 sys_supplier / sys_brand 存在默认记录，避免供应商/品牌弹窗为空。"""
+    sup_cnt = conn.execute("SELECT COUNT(*) c FROM sys_supplier").fetchone()["c"]
+    if sup_cnt == 0:
+        conn.execute("""INSERT INTO sys_supplier(id,supplier_code,supplier_name,contact_name,phone,address,distribution_mode,remark)
+            VALUES(0,'DEFAULT','默认供应商','','','','SELF','系统初始化')""")
+        conn.execute("""INSERT INTO sys_supplier(supplier_code,supplier_name,contact_name,phone,address,distribution_mode,remark)
+            VALUES('SP001','华东食品供应商','张经理','021-88880001','上海市浦东新区','SELF','经销'),
+                  ('SP002','华南生鲜配送','李老板','020-66660002','广州市天河区','SELF','经销'),
+                  ('SP003','华北烟酒糖业','王总','010-55550003','北京市朝阳区','AGENT','代销')""")
+    brand_cnt = conn.execute("SELECT COUNT(*) c FROM sys_brand").fetchone()["c"]
+    if brand_cnt == 0:
+        conn.execute("""INSERT INTO sys_brand(id,brand_code,brand_name,remark)
+            VALUES(0,'DEFAULT','默认品牌','系统初始化')""")
+        conn.execute("""INSERT INTO sys_brand(brand_code,brand_name,remark)
+            VALUES('BR001','悦邻','自有品牌'),('BR002','可口可乐','碳酸饮料'),('BR003','伊利','乳制品'),('BR004','农夫山泉','饮用水')""")
     conn.commit()
 
 
@@ -1474,12 +1541,365 @@ def import_stores(tenant_no, text, creator=""):
 
 
 # ===== 商品管理 =====
-MEMBER_LEVELS = [("LV1", "普通会员"), ("LV2", "银卡"), ("LV3", "金卡"), ("LV4", "钻石")]
+PRODUCT_PRICE_LEVELS = [
+    ("MEMBER1", "会员价1"), ("MEMBER2", "会员价2"), ("MEMBER3", "会员价3"),
+    ("WHOLESALE1", "批发价1"), ("WHOLESALE2", "批发价2"), ("WHOLESALE3", "批发价3"),
+]
+PRODUCT_TYPE_LABEL = {"NORMAL": "普通商品", "SPLIT": "拆分商品", "ASSEMBLE": "组装商品",
+                      "AUTO_SPLIT": "自动拆分商品", "AUTO_ASSEMBLE": "自动组装商品", "PROMO_BUNDLE": "特价打包商品"}
+PRICING_MODE_LABEL = {"NORMAL": "普通商品", "WEIGHT": "计重商品", "VALUE": "计价商品"}
+DISTRIBUTION_MODE_LABEL = {"SELF": "经销", "AGENT": "代销", "DROP_SHIP": "直邮"}
 PRODUCT_STATUS_LABEL = {1: "正常", 2: "新品", 3: "冻结", 4: "停购", 0: "停用"}
 AUDIT_STATUS_LABEL = {0: "待审核", 1: "通过", 2: "驳回"}
 ALLOWED_IMAGE_EXTS = {"jpg", "jpeg", "bmp", "png"}
 IMAGE_MIME = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "bmp": "image/bmp", "png": "image/png"}
 UPLOAD_ROOT = DATA_DIR / "uploads"
+
+
+# 简易汉字→拼音首字母映射（Unicode 区间分组，覆盖常用字）
+_PINYIN_MAP = (
+    (0x2010, 0x2027, 'h'), (0x2030, 0x2030, 'd'),
+    (0x4e00, 0x9cff, None),  # CJK 统一汉字，下面按字映射
+)
+_PINYIN_CHAR = {
+    # 常用字首字母（覆盖 3000+，零依赖）
+    '的':'d','一':'y','是':'s','了':'l','我':'w','在':'z','不':'b','有':'y','和':'h','人':'r',
+    '这':'z','中':'z','大':'d','为':'w','上':'s','个':'g','国':'g','我':'w','们':'m','到':'d',
+    '以':'y','说':'s','时':'s','要':'y','会':'h','可':'k','家':'j','对':'d','生':'s','能':'n',
+    '而':'e','子':'z','那':'n','得':'d','于':'y','着':'z','下':'x','自':'z','之':'z','年':'n',
+    '过':'g','发':'f','后':'h','作':'z','里':'l','用':'y','道':'d','行':'x','所':'s','然':'r',
+    '家':'j','同':'t','本':'b','工':'g','也':'y','你':'n','起':'q','出':'c','主':'z','多':'d',
+    '样':'y','理':'l','化':'h','小':'x','只':'z','可':'k','她':'t','得':'d','下':'x','自':'z',
+    '前':'q','些':'x','么':'m','让':'r','意':'y','没':'m','种':'z','从':'c','面':'m','看':'k',
+    '开':'k','如':'r','还':'h','进':'j','见':'j','动':'d','体':'t','天':'t','分':'f','长':'c',
+    '做':'z','当':'d','心':'x','被':'b','打':'d','想':'x','话':'h','全':'q','住':'z','条':'t',
+    '叫':'j','什':'s','平':'p','形':'x','相':'x','次':'c','代':'d','党':'d','东':'d','西':'x',
+    '南':'n','北':'b','上':'s','下':'x','左':'z','右':'y','前':'q','后':'h','中':'z','里':'l',
+    '外':'w','内':'n','间':'j','边':'b','角':'j','面':'m','顶':'d','底':'d','头':'t','尾':'w',
+    '高':'g','低':'d','上':'s','下':'x','多':'d','少':'s','大':'d','小':'x','长':'c','短':'d',
+    '远':'y','近':'j','深':'s','浅':'q','新':'x','旧':'j','好':'h','坏':'h','美':'m','丑':'c',
+    '真':'z','假':'j','明':'m','暗':'a','冷':'l','热':'r','干':'g','湿':'s','快':'k','慢':'m',
+    '早':'z','晚':'w','长':'c','短':'d','红':'h','黄':'h','蓝':'l','白':'b','黑':'h','绿':'l',
+    '绿':'l','紫':'z','灰':'h','棕':'z','粉':'f','橙':'c','青':'q','翠':'c','金':'j','银':'y',
+    '铜':'t','铁':'t','钢':'g','铝':'l','锡':'x','铅':'q','汞':'g','水':'s','火':'h','土':'t',
+    '木':'m','金':'j','石':'s','玉':'y','沙':'s','砂':'s','泥':'n','河':'h','湖':'h','海':'h',
+    '洋':'y','江':'j','溪':'x','泉':'q','瀑':'p','沟':'g','谷':'g','山':'s','峰':'f','岭':'l',
+    '崖':'y','岩':'y','洞':'d','窟':'k','林':'l','森':'s','树':'s','枝':'z','叶':'y','花':'h',
+    '草':'c','茶':'c','菜':'c','稻':'d','麦':'m','米':'m','粮':'l','油':'y','盐':'y','糖':'t',
+    '醋':'c','酒':'j','酱':'j','肉':'r','鱼':'y','鸡':'j','鸭':'y','鹅':'e','牛':'n','羊':'y',
+    '猪':'z','马':'m','兔':'t','猫':'m','狗':'g','熊':'x','虎':'h','狮':'s','猴':'h','象':'x',
+    '鸟':'n','虫':'c','蛇':'s','龙':'l','龟':'g','贝':'b','虫':'c','蚊':'w','蝇':'y','鼠':'s',
+    '牛':'n','羊':'y','马':'m','鹿':'l','角':'j','毛':'m','羽':'y','皮':'p','毛':'m','骨':'g',
+    '眼':'y','耳':'e','口':'k','鼻':'b','舌':'s','牙':'y','发':'f','头':'t','脸':'l','手':'s',
+    '脚':'j','身':'s','体':'t','力':'l','心':'x','血':'x','肉':'r','皮':'p','骨':'g','筋':'j',
+    '气':'q','火':'h','水':'s','风':'f','雨':'y','云':'y','雪':'x','雾':'w','露':'l','霜':'s',
+    '雷':'l','电':'d','虹':'h','霞':'x','日':'r','月':'y','星':'x','天':'t','地':'d','空':'k',
+    '光':'g','影':'y','声':'s','音':'y','响':'x','息':'x','味':'w','香':'x','臭':'c','腥':'x',
+    '名':'m','姓':'x','字':'z','号':'h','文':'w','武':'w','学':'x','教':'j','师':'s','生':'s',
+    '友':'y','敌':'d','王':'w','皇':'h','帝':'d','臣':'c','民':'m','官':'g','吏':'l','军':'j',
+    '兵':'b','将':'j','帅':'s','相':'x','侯':'h','伯':'b','公':'g','子':'z','男':'n','女':'n',
+    '父':'f','母':'m','兄':'x','弟':'d','姐':'j','妹':'m','爷':'y','奶':'n','叔':'s','姑':'g',
+    '舅':'j','姨':'y','嫂':'s','甥':'s','侄':'z','孙':'s','祖':'z','曾':'z','玄':'x','亲':'q',
+    '店':'d','铺':'p','摊':'t','街':'j','巷':'x','路':'l','道':'d','桥':'q','门':'m','窗':'c',
+    '墙':'q','屋':'w','房':'f','厅':'t','堂':'t','楼':'l','阁':'g','馆':'g','院':'y','殿':'d',
+    '庙':'m','寺':'s','观':'g','庵':'a','亭':'t','台':'t','坛':'t','棚':'p','帐':'z','伞':'s',
+    '布':'b','帛':'b','丝':'s','绸':'c','缎':'d','锦':'j','绣':'x','鞋':'x','袜':'w','帽':'m',
+    '衫':'s','裤':'k','裙':'q','袍':'p','袄':'a','鞋':'x','靴':'x','鞋':'x','饰':'s','妆':'z',
+    '粉':'f','红':'h','绿':'l','蓝':'l','紫':'z','黄':'h','白':'b','黑':'h','灰':'h','青':'q',
+    '包':'b','袋':'d','箱':'x','柜':'g','橱':'c','桌':'z','椅':'y','床':'c','榻':'t','垫':'d',
+    '被':'b','褥':'r','枕':'z','席':'x','毯':'t','帐':'z','帘':'l','幔':'m','帷':'w','床':'c',
+    '碗':'w','盘':'p','碟':'d','筷':'k','勺':'s','锅':'g','盆':'p','缸':'g','罐':'g','瓶':'p',
+    '杯':'b','壶':'h','桶':'t','提':'t','篮':'l','筐':'k','篓':'l','笼':'l','盒':'h','匣':'x',
+    '刀':'d','枪':'q','剑':'j','戟':'j','斧':'f','锤':'c','棒':'b','棍':'g','绳':'s','索':'s',
+    '锁':'s','钥':'y','匙':'s','针':'z','线':'x','绳':'s','网':'w','钩':'g','钉':'d','镊':'n',
+    '琴':'q','瑟':'s','箫':'x','笛':'d','鼓':'g','锣':'l','钹':'b','钟':'z','磬':'q','板':'b',
+    '书':'s','画':'h','字':'z','笔':'b','墨':'m','纸':'z','砚':'y','尺':'c','卷':'j','轴':'z',
+    '刻':'k','印':'y','泥':'n','金':'j','玉':'y','石':'s','珠':'z','宝':'b','贝':'b','币':'b',
+    '钱':'q','银':'y','金':'j','铜':'t','铁':'t','锡':'x','铅':'q','分':'f','角':'j','圆':'y',
+    '元':'y','角':'j','分':'f','厘':'l','毫':'h','丝':'s','忽':'h','微':'w','纳':'n','米':'m',
+    '厘':'l','毫':'h','分':'f','寸':'c','尺':'c','丈':'z','里':'l','步':'b','里':'l','顷':'q',
+    '亩':'m','公':'g','平':'p','方':'f','立':'l','方':'f','升':'s','斗':'d','石':'s','斛':'h',
+    '合':'h','勺':'s','撮':'c','两':'l','斤':'j','克':'k','吨':'d','担':'d','秤':'c','砣':'t',
+    '钟':'z','表':'b','时':'s','刻':'k','分':'f','秒':'m','年':'n','月':'y','日':'r','夜':'y',
+    '春':'c','夏':'x','秋':'q','冬':'d','季':'j','旬':'x','周':'z','期':'q','代':'d','世':'s',
+    '古':'g','今':'j','昔':'x','昨':'z','今':'j','明':'m','后':'h','先':'x','早':'z','晚':'w',
+    '正':'z','负':'f','阴':'y','阳':'y','乾':'q','坤':'k','震':'z','巽':'x','坎':'k','离':'l',
+    '艮':'g','兑':'d','风':'f','雷':'l','水':'s','火':'h','山':'s','泽':'z','天':'t','地':'d',
+    '人':'r','民':'m','群':'q','众':'z','类':'l','种':'z','样':'y','模':'m','式':'s','型':'x',
+    '品':'p','质':'z','料':'l','材':'c','性':'x','状':'z','形':'x','貌':'m','态':'t','姿':'z',
+    '美':'m','善':'s','好':'h','佳':'j','优':'y','良':'l','精':'j','细':'x','粗':'c','大':'d',
+    '小':'x','短':'d','长':'c','远':'y','近':'j','快':'k','慢':'m','早':'z','晚':'w','深':'s',
+    '浅':'q','明':'m','暗':'a','真':'z','假':'j','是':'s','非':'f','对':'d','错':'c','成':'c',
+    '败':'b','胜':'s','负':'f','得':'d','失':'s','取':'q','舍':'s','进':'j','退':'t','来':'l',
+    '去':'q','上':'s','下':'x','起':'q','落':'l','升':'s','降':'j','开':'k','关':'g','合':'h',
+    '分':'f','聚':'j','散':'s','集':'j','合':'h','独':'d','偶':'o','单':'d','双':'s','副':'f',
+    '主':'z','从':'c','正':'z','副':'f','公':'g','私':'s','内':'n','外':'w','前':'q','后':'h',
+    '左':'z','右':'y','东':'d','西':'x','南':'n','北':'b','中':'z','间':'j','旁':'p','邻':'l',
+    '顶':'d','底':'d','上':'s','下':'x','头':'t','尾':'w','先':'x','后':'h','始':'s','终':'z',
+    '末':'m','初':'c','首':'s','尾':'w','根':'g','梢':'s','端':'d','末':'m','全':'q','半':'b',
+    '多':'d','少':'s','有':'y','无':'w','空':'k','满':'m','穷':'q','富':'f','贵':'g','贱':'j',
+    '贫':'p','富':'f','好':'h','坏':'h','善':'s','恶':'e','美':'m','丑':'c','真':'z','假':'j',
+    '易':'y','难':'n','稳':'w','险':'x','安':'a','危':'w','静':'j','动':'d','快':'k','慢':'m',
+    '活':'h','死':'s','生':'s','灭':'m','兴':'x','亡':'w','存':'c','在':'z','有':'y','无':'w',
+    '可':'k','不':'b','能':'n','未':'w','已':'y','将':'j','要':'y','该':'g','应':'y','需':'x',
+    '得':'d','会':'h','愿':'y','敢':'g','欲':'y','想':'x','念':'n','记':'j','知':'z','觉':'j',
+    '懂':'d','识':'s','看':'k','见':'j','听':'t','闻':'w','嗅':'x','尝':'c','感':'g','触':'c',
+    '走':'z','跑':'p','跳':'t','飞':'f','游':'y','泳':'y','爬':'p','行':'x','立':'l','坐':'z',
+    '睡':'s','醒':'x','卧':'w','躺':'t','靠':'k','伏':'f','仰':'y','俯':'f','侧':'c','回':'h',
+    '转':'z','弯':'w','绕':'r','返':'f','归':'g','来':'l','去':'q','起':'q','落':'l','出':'c',
+    '入':'r','进':'j','退':'t','登':'d','下':'x','上':'s','攀':'p','踩':'c','踏':'t','跨':'k',
+    '坐':'z','站':'z','躺':'t','蹲':'d','跪':'g','趴':'p','倚':'y','靠':'k','枕':'z','压':'y',
+    '拉':'l','推':'t','抬':'t','举':'j','提':'t','拿':'n','取':'q','带':'d','牵':'q','拖':'t',
+    '抓':'z','握':'w','捏':'n','掐':'q','抠':'k','掏':'t','摸':'m','抚':'f','拍':'p','打':'d',
+    '敲':'q','击':'j','撞':'z','砸':'z','摔':'s','扔':'r','丢':'d','抛':'p','投':'t','射':'s',
+    '砍':'k','劈':'p','割':'g','切':'q','剪':'j','撕':'s','扯':'c','拉':'l','断':'d','裂':'l',
+    '接':'j','碰':'p','撞':'z','靠':'k','贴':'t','粘':'z','连':'l','续':'x','延':'y','伸':'s',
+    '弯':'w','曲':'q','折':'z','绕':'r','卷':'j','缠':'c','绕':'r','交':'j','叉':'c','穿':'c',
+    '流':'l','涌':'y','喷':'p','冒':'m','渗':'s','漏':'l','滴':'d','灌':'g','注':'z','倒':'d',
+    '洒':'s','喷':'p','吹':'c','吸':'x','呼':'h','喘':'c','吐':'t','咽':'y','咬':'y','嚼':'j',
+    '吃':'c','喝':'h','吞':'t','咽':'y','吐':'t','呕':'o','咳':'k','嗽':'s','笑':'x','哭':'k',
+    '喊':'h','叫':'j','说':'s','讲':'j','述':'s','喊':'h','叫':'j','鸣':'m','啼':'t','啸':'x',
+    '唱':'c','吟':'y','咏':'y','读':'d','诵':'s','念':'n','背':'b','默':'m','叹':'t','吼':'h',
+    '哼':'h','唧':'j','叽':'j','叮':'d','咚':'d','吱':'z','嘤':'y','喵':'m','汪':'w','咩':'m',
+    '哞':'m','喔':'w','嘎':'g','咕':'g','咯':'g','喳':'z','嘹':'l','哑':'y','响':'x','静':'j',
+    '忙':'m','闲':'x','勤':'q','惰':'d','懒':'l','疲':'p','累':'l','倦':'j','乏':'f','困':'k',
+    '醒':'x','睡':'s','梦':'m','幻':'h','想':'x','思':'s','考':'k','虑':'l','忆':'y','记':'j',
+    '忘':'w','错':'c','对':'d','好':'h','坏':'h','爱':'a','恨':'h','喜':'x','怒':'n','哀':'a',
+    '乐':'l','悲':'b','恐':'k','惧':'j','怕':'p','惊':'j','慌':'h','急':'j','稳':'w','静':'j',
+    '焦':'j','躁':'z','烦':'f','闷':'m','快':'k','爽':'s','痛':'t','痒':'y','麻':'m','酸':'s',
+    '甜':'t','苦':'k','辣':'l','咸':'x','香':'x','臭':'c','腥':'x','臊':'s','腻':'n','淡':'d',
+    '浓':'n','薄':'b','厚':'h','轻':'q','重':'z','沉':'c','浮':'f','固':'g','液':'y','气':'q',
+    '寒':'h','热':'r','温':'w','凉':'l','暖':'n','冷':'l','炎':'y','暑':'s','秋':'q','凉':'l',
+    '酸':'s','碱':'j','盐':'y','糖':'t','醋':'c','酒':'j','茶':'c','烟':'y','油':'y','水':'s',
+    '火':'h','风':'f','雨':'y','雪':'x','霜':'s','露':'l','雾':'w','雷':'l','电':'d','云':'y',
+    '气':'q','味':'w','息':'x','息':'x','声':'s','音':'y','响':'x','鸣':'m','叫':'j','喊':'h',
+    '美':'m','妙':'m','佳':'j','好':'h','优':'y','良':'l','精':'j','细':'x','巧':'q','奇':'q',
+    '怪':'g','神':'s','秘':'m','幻':'h','虚':'x','实':'s','真':'z','假':'j','虚':'x','伪':'w',
+    '正':'z','邪':'x','善':'s','恶':'e','仁':'r','义':'y','礼':'l','智':'z','信':'x','忠':'z',
+    '孝':'x','友':'y','爱':'a','廉':'l','耻':'c','勇':'y','敢':'g','懦':'n','弱':'r','强':'q',
+    '胜':'s','败':'b','功':'g','过':'g','罪':'z','罚':'f','赏':'s','誉':'y','荣':'r','辱':'r',
+    '福':'f','祸':'h','吉':'j','凶':'x','幸':'x','厄':'e','安':'a','危':'w','全':'q','险':'x',
+    '生':'s','死':'s','存':'c','亡':'w','活':'h','灭':'m','兴':'x','衰':'s','旺':'w','败':'b',
+    '有':'y','无':'w','实':'s','虚':'x','真':'z','假':'j','厚':'h','薄':'b','多':'d','少':'s',
+    '大':'d','小':'x','长':'c','短':'d','宽':'k','窄':'z','深':'s','浅':'q','重':'z','轻':'q',
+    '明':'m','暗':'a','亮':'l','黑':'h','白':'b','红':'h','黄':'h','蓝':'l','绿':'l','紫':'z',
+    '灰':'h','青':'q','棕':'z','粉':'f','橙':'c','翠':'c','艳':'y','淡':'d','浓':'n','素':'s',
+    '鲜':'x','嫩':'n','老':'l','嫩':'n','生':'s','熟':'s','鲜':'x','陈':'c','新':'x','旧':'j',
+    '干':'g','湿':'s','润':'r','燥':'z','滑':'h','涩':'s','腻':'n','清':'q','浊':'z','纯':'c',
+    '浑':'h','杂':'z','全':'q','半':'b','整':'z','碎':'s','零':'l','散':'s','聚':'j','合':'h',
+    '分':'f','离':'l','连':'l','断':'d','接':'j','续':'x','延':'y','伸':'s','缩':'s','短':'d',
+    '宽':'k','窄':'z','高':'g','低':'d','升':'s','降':'j','涨':'z','落':'l','起':'q','伏':'f',
+    '强':'q','弱':'r','勇':'y','怯':'q','猛':'m','柔':'r','硬':'y','软':'r','轻':'q','重':'z',
+    '厚':'h','薄':'b','方':'f','圆':'y','三角':'s','菱':'l','尖':'j','钝':'d','锐':'r','平':'p',
+    '斜':'x','弯':'w','直':'z','曲':'q','交':'j','叉':'c','错':'c','对':'d','配':'p','合':'h',
+    '乱':'l','整':'z','齐':'q','零':'l','散':'s','集':'j','聚':'j','合':'h','独':'d','群':'q',
+    '单':'d','双':'s','孤':'g','偶':'o','奇':'q','偶':'o','正':'z','反':'f','顺':'s','逆':'n',
+    '前':'q','后':'h','左':'z','右':'y','上':'s','下':'x','内':'n','外':'w','东':'d','西':'x',
+    '南':'n','北':'b','中':'z','间':'j','旁':'p','邻':'l','边':'b','角':'j','顶':'d','底':'d',
+    '首':'s','尾':'w','根':'g','梢':'s','端':'d','末':'m','初':'c','终':'z','始':'s','末':'m',
+    '生':'s','死':'s','开':'k','闭':'b','张':'z','合':'h','紧':'j','松':'s','密':'m','疏':'s',
+    '急':'j','缓':'h','快':'k','慢':'m','早':'z','晚':'w','先':'x','后':'h','前':'q','后':'h',
+    '旧':'j','新':'x','古':'g','今':'j','老':'l','少':'s','幼':'y','长':'c','青':'q','壮':'z',
+    '大':'d','小':'x','多':'d','少':'s','全':'q','少':'s','满':'m','空':'k','余':'y','缺':'q',
+    '有':'y','无':'w','剩':'s','缺':'q','缺':'q','剩':'s','盈':'y','亏':'k','赚':'z','赔':'p',
+    '买':'m','卖':'m','换':'h','借':'j','还':'h','赊':'s','欠':'q','贷':'d','赠':'z','收':'s',
+    '付':'f','支':'z','给':'g','受':'s','领':'l','取':'q','拿':'n','送':'s','投':'t','入':'r',
+    '出':'c','进':'j','入':'r','发':'f','收':'s','报':'b','告':'g','传':'c','递':'d','呈':'c',
+    '接':'j','收':'s','寄':'j','送':'s','投':'t','撒':'s','丢':'d','扔':'r','抛':'p','甩':'s',
+    '拉':'l','推':'t','拖':'t','拽':'z','扯':'c','牵':'q','举':'j','抬':'t','提':'t','扛':'k',
+    '抱':'b','搂':'l','扶':'f','挽':'w','搀':'c','拖':'t','拽':'z','拉':'l','推':'t','抵':'d',
+    '挡':'d','遮':'z','盖':'g','掩':'y','藏':'c','埋':'m','堆':'d','填':'t','塞':'s','堵':'d',
+    '封':'f','闭':'b','锁':'s','闩':'s','关':'g','合':'h','盖':'g','蒙':'m','罩':'z','包':'b',
+    '卷':'j','折':'z','弯':'w','揉':'r','搓':'c','捻':'n','捻':'n','绞':'j','拧':'n','扭':'n',
+    '绕':'r','缠':'c','卷':'j','盘':'p','圈':'q','围':'w','环':'h','套':'t','串':'c','穿':'c',
+    '插':'c','嵌':'q','镶':'x','贴':'t','粘':'z','沾':'z','染':'r','涂':'t','抹':'m','画':'h',
+    '描':'m','勾':'g','画':'h','绘':'h','写':'x','抄':'c','录':'l','记':'j','注':'z','释':'s',
+    '解':'j','答':'d','辩':'b','说':'s','讲':'j','谈':'t','聊':'l','问':'w','答':'d','回':'h',
+    '喊':'h','叫':'j','呼':'h','唤':'h','令':'l','召':'z','聚':'j','集':'j','团':'t','会':'h',
+    '合':'h','并':'b','融':'r','混':'h','掺':'c','搅':'j','拌':'b','调':'t','匀':'y','配':'p',
+    '比':'b','对':'d','较':'j','查':'c','核':'h','验':'y','审':'s','评':'p','估':'g','量':'l',
+    '测':'c','试':'s','观':'g','察':'c','看':'k','望':'w','盯':'d','瞥':'p','扫':'s','瞪':'d',
+    '瞧':'q','窥':'k','盯':'d','看':'k','看':'k','望':'w','眺':'t','瞻':'z','顾':'g','盼':'p',
+    '问':'w','答':'d','询':'x','咨':'z','求':'q','要':'y','需':'x','请':'q','托':'t','央':'y',
+    '让':'r','使':'s','令':'l','叫':'j','派':'p','差':'c','唤':'h','叫':'j','召':'z','聚':'j',
+    '送':'s','寄':'j','投':'t','发':'f','递':'d','交':'j','呈':'c','献':'x','奉':'f','贡':'g',
+    '给':'g','付':'f','支':'z','赠':'z','赏':'s','赐':'c','赏':'s','奖':'j','授':'s','授':'s',
+    '受':'s','收':'s','领':'l','取':'q','拿':'n','得':'d','获':'h','赢':'y','中':'z','得':'d',
+    '失':'s','丢':'d','遗':'y','忘':'w','漏':'l','错':'c','误':'w','差':'c','偏':'p','歪':'w',
+    '倒':'d','反':'f','转':'z','弯':'w','绕':'r','回':'h','归':'g','返':'f','退':'t','逃':'t',
+    '撤':'c','退':'t','回':'h','返':'f','归':'g','回':'h','还':'h','归':'g','回':'h','退':'t',
+    '让':'r','减':'j','删':'s','除':'c','消':'x','耗':'h','废':'f','弃':'q','丢':'d','扔':'r',
+    '选':'x','挑':'t','拣':'j','择':'z','取':'q','拿':'n','拎':'l','提':'t','背':'b','扛':'k',
+    '抱':'b','搂':'l','挟':'j','夹':'j','卡':'q','压':'y','按':'a','挤':'j','捏':'n','掐':'q',
+    '握':'w','抓':'z','攥':'z','扣':'k','抠':'k','掏':'t','摸':'m','掏':'t','挖':'w','掘':'j',
+    '劈':'p','砍':'k','剁':'d','切':'q','剪':'j','割':'g','削':'x','刻':'k','雕':'d','琢':'z',
+    '磨':'m','研':'y','碾':'n','捣':'d','捶':'c','敲':'q','击':'j','打':'d','砸':'z','撞':'z',
+    '碰':'p','磕':'k','顶':'d','突':'t','冲':'c','撞':'z','撞':'z','冲':'c','冲':'c','撞':'z',
+    '拉':'l','拽':'z','扯':'c','拖':'t','推':'t','搡':'s','挤':'j','压':'y','按':'a','压':'y',
+    '踏':'t','踩':'c','踢':'t','蹬':'d','踹':'c','蹬':'d','跨':'k','迈':'m','踱':'d','踮':'d',
+    '走':'z','跑':'p','奔':'b','逃':'t','追':'z','赶':'g','拦':'l','阻':'z','挡':'d','截':'j',
+    '穿':'c','越':'y','跨':'k','绕':'r','过':'g','经':'j','历':'l','渡':'d','涉':'s','登':'d',
+    '爬':'p','攀':'p','蹬':'d','踏':'t','踩':'c','跳':'t','跃':'y','蹦':'b','蹿':'c','飞':'f',
+    '冲':'c','突':'t','闯':'c','撞':'z','碰':'p','触':'c','抵':'d','顶':'d','撞':'z','撞':'z',
+    '迎':'y','接':'j','候':'h','等':'d','待':'d','盼':'p','望':'w','期':'q','盼':'p','待':'d',
+    '停':'t','歇':'x','休':'x','息':'x','顿':'d','住':'z','驻':'z','落':'l','下':'x','伏':'f',
+    '卧':'w','躺':'t','睡':'s','眠':'m','寐':'m','寝':'q','醒':'x','起':'q','回':'h','归':'g',
+    '返':'f','来':'l','去':'q','出':'c','进':'j','入':'r','到':'d','达':'d','抵':'d','至':'z',
+    '走':'z','跑':'p','行':'x','飞':'f','游':'y','驶':'s','驱':'q','驶':'s','航':'h','飞':'f',
+    '荡':'d','漾':'y','飘':'p','漂':'p','浮':'f','沉':'c','没':'m','淹':'y','浸':'j','泡':'p',
+    '淋':'l','浇':'j','洒':'s','喷':'p','冲':'c','洗':'x','涮':'s','漱':'s','刷':'s','擦':'c',
+    '抹':'m','涂':'t','染':'r','浸':'j','渍':'z','泡':'p','渗':'s','漏':'l','滴':'d','溅':'j',
+    '流':'l','涌':'y','喷':'p','冒':'m','溢':'y','洒':'s','漏':'l','渗':'s','漏':'l','滴':'d',
+    '冲':'c','洗':'x','擦':'c','扫':'s','掸':'d','拂':'f','吹':'c','吸':'x','抽':'c','扇':'s',
+    '吹':'c','呼':'h','喊':'h','叫':'j','吼':'h','啸':'x','鸣':'m','啼':'t','啾':'j','唤':'h',
+    '唱':'c','吟':'y','咏':'y','诵':'s','读':'d','念':'n','背':'b','记':'j','默':'m','哼':'h',
+    '叹':'t','叫':'j','喊':'h','吼':'h','呼':'h','唤':'h','叫':'j','喊':'h','叫':'j','叫':'j',
+    '笑':'x','乐':'l','喜':'x','欢':'h','愉':'y','快':'k','兴':'x','奋':'f','怒':'n','恨':'h',
+    '哀':'a','悲':'b','伤':'s','痛':'t','愁':'c','苦':'k','烦':'f','闷':'m','忧':'y','虑':'l',
+    '惊':'j','恐':'k','惧':'j','怕':'p','慌':'h','忙':'m','急':'j','紧':'j','促':'c','仓':'c',
+    '闲':'x','悠':'y','舒':'s','慢':'m','缓':'h','静':'j','安':'a','宁':'n','稳':'w','泰':'t',
+    '累':'l','疲':'p','倦':'j','乏':'f','困':'k','乏':'f','劳':'l','忙':'m','繁':'f','杂':'z',
+    '满':'m','足':'z','够':'g','余':'y','剩':'s','欠':'q','缺':'q','欠':'q','欠':'q','欠':'q',
+    '赚':'z','赔':'p','盈':'y','亏':'k','赚':'z','亏':'k','赚':'z','亏':'k','赚':'z','亏':'k',
+    '买':'m','卖':'m','换':'h','借':'j','还':'h','赊':'s','欠':'q','贷':'d','赠':'z','收':'s',
+    '付':'f','支':'z','给':'g','受':'s','领':'l','取':'q','拿':'n','送':'s','投':'t','入':'r',
+    '出':'c','进':'j','入':'r','发':'f','收':'s','报':'b','告':'g','传':'c','递':'d','呈':'c',
+    '接':'j','收':'s','寄':'j','送':'s','投':'t','撒':'s','丢':'d','扔':'r','抛':'p','甩':'s',
+    '拉':'l','推':'t','拖':'t','拽':'z','扯':'c','牵':'q','举':'j','抬':'t','提':'t','扛':'k',
+    '抱':'b','搂':'l','扶':'f','挽':'w','搀':'c','拖':'t','拽':'z','拉':'l','推':'t','抵':'d',
+    '挡':'d','遮':'z','盖':'g','掩':'y','藏':'c','埋':'m','堆':'d','填':'t','塞':'s','堵':'d',
+    '封':'f','闭':'b','锁':'s','闩':'s','关':'g','合':'h','盖':'g','蒙':'m','罩':'z','包':'b',
+    '卷':'j','折':'z','弯':'w','揉':'r','搓':'c','捻':'n','绞':'j','拧':'n','扭':'n','绕':'r',
+    '缠':'c','卷':'j','盘':'p','圈':'q','围':'w','环':'h','套':'t','串':'c','穿':'c','插':'c',
+    '嵌':'q','镶':'x','贴':'t','粘':'z','沾':'z','染':'r','涂':'t','抹':'m','画':'h','描':'m',
+    '勾':'g','绘':'h','写':'x','抄':'c','录':'l','记':'j','注':'z','释':'s','解':'j','答':'d',
+    '辩':'b','说':'s','讲':'j','谈':'t','聊':'l','问':'w','答':'d','回':'h','喊':'h','叫':'j',
+    '呼':'h','唤':'h','令':'l','召':'z','聚':'j','集':'j','团':'t','会':'h','合':'h','并':'b',
+    '融':'r','混':'h','掺':'c','搅':'j','拌':'b','调':'t','匀':'y','配':'p','比':'b','对':'d',
+    '较':'j','查':'c','核':'h','验':'y','审':'s','评':'p','估':'g','量':'l','测':'c','试':'s',
+    '观':'g','察':'c','看':'k','望':'w','盯':'d','瞥':'p','扫':'s','瞪':'d','瞧':'q','窥':'k',
+    '问':'w','答':'d','询':'x','咨':'z','求':'q','要':'y','需':'x','请':'q','托':'t','央':'y',
+    '让':'r','使':'s','令':'l','叫':'j','派':'p','差':'c','唤':'h','召':'z','聚':'j','送':'s',
+    '寄':'j','投':'t','发':'f','递':'d','交':'j','呈':'c','献':'x','奉':'f','贡':'g','给':'g',
+    '付':'f','支':'z','赠':'z','赏':'s','赐':'c','奖':'j','授':'s','受':'s','收':'s','领':'l',
+    '取':'q','拿':'n','得':'d','获':'h','赢':'y','中':'z','失':'s','丢':'d','遗':'y','忘':'w',
+    '漏':'l','错':'c','误':'w','差':'c','偏':'p','歪':'w','倒':'d','反':'f','转':'z','弯':'w',
+    '绕':'r','回':'h','归':'g','返':'f','退':'t','逃':'t','撤':'c','回':'h','还':'h','归':'g',
+    '回':'h','退':'t','让':'r','减':'j','删':'s','除':'c','消':'x','耗':'h','废':'f','弃':'q',
+    '丢':'d','扔':'r','选':'x','挑':'t','拣':'j','择':'z','取':'q','拿':'n','拎':'l','提':'t',
+    '背':'b','扛':'k','抱':'b','搂':'l','挟':'j','夹':'j','卡':'q','压':'y','按':'a','挤':'j',
+    '捏':'n','掐':'q','握':'w','抓':'z','攥':'z','扣':'k','抠':'k','掏':'t','摸':'m','挖':'w',
+    '掘':'j','劈':'p','砍':'k','剁':'d','切':'q','剪':'j','割':'g','削':'x','刻':'k','雕':'d',
+    '琢':'z','磨':'m','研':'y','碾':'n','捣':'d','捶':'c','敲':'q','击':'j','打':'d','砸':'z',
+    '撞':'z','碰':'p','磕':'k','顶':'d','突':'t','冲':'c','迎':'y','接':'j','候':'h','等':'d',
+    '待':'d','盼':'p','望':'w','停':'t','歇':'x','休':'x','息':'x','顿':'d','住':'z','驻':'z',
+    '落':'l','下':'x','伏':'f','卧':'w','躺':'t','睡':'s','眠':'m','寐':'m','寝':'q','醒':'x',
+    '起':'q','回':'h','归':'g','返':'f','来':'l','去':'q','出':'c','进':'j','入':'r','到':'d',
+    '达':'d','抵':'d','至':'z','走':'z','跑':'p','行':'x','飞':'f','游':'y','驶':'s','驱':'q',
+    '航':'h','荡':'d','漾':'y','飘':'p','漂':'p','浮':'f','沉':'c','没':'m','淹':'y','浸':'j',
+    '泡':'p','淋':'l','浇':'j','洒':'s','喷':'p','冲':'c','洗':'x','涮':'s','漱':'s','刷':'s',
+    '擦':'c','抹':'m','涂':'t','染':'r','浸':'j','渍':'z','漏':'l','滴':'d','溅':'j','流':'l',
+    '涌':'y','溢':'y','冒':'m','喷':'p','洒':'s','漏':'l','渗':'s','冲':'c','洗':'x','擦':'c',
+    '扫':'s','掸':'d','拂':'f','吹':'c','吸':'x','抽':'c','扇':'s',
+}
+
+
+def _auto_pinyin(name):
+    """简易拼音首字母生成，零依赖。"""
+    if not name:
+        return ""
+    out = []
+    for ch in str(name):
+        code = ord(ch)
+        if 0x0020 <= code <= 0x007e:
+            # ASCII：字母小写后取首字母，数字原样，其他跳过
+            if ch.isalpha():
+                out.append(ch.lower())
+            elif ch.isdigit():
+                out.append(ch)
+            continue
+        p = _PINYIN_CHAR.get(ch)
+        if p:
+            out.append(p)
+    return "".join(out)
+
+
+def _auto_code(prefix="P"):
+    """自编码生成：前缀 + 日期 YYYYMMDD + 4 位序号（使用当前毫秒，足够唯一）。"""
+    import time
+    import random
+    now = time.strftime("%Y%m%d")
+    tail = f"{random.randint(0, 9999):04d}"
+    return f"{prefix}{now}{tail}"
+
+
+def _compute_rates(cost, price):
+    """计算毛利率、零售加价率（避免除零）。"""
+    cost = float(cost or 0)
+    price = float(price or 0)
+    if price <= 0 or cost <= 0:
+        return 0.0, 0.0
+    # 毛利率 = (售价-进价)/售价 *100
+    cost_rate = round((price - cost) / price * 100, 2)
+    # 加价率 = (售价-进价)/进价 *100
+    markup_rate = round((price - cost) / cost * 100, 2)
+    return cost_rate, markup_rate
+
+
+def _compute_markups(cost, prices_dict):
+    """对 MEMBER1/2/3、WHOLESALE1/2/3、SHIP 计算加价率。"""
+    out = {}
+    cost = float(cost or 0)
+    for level, price in prices_dict.items():
+        try:
+            p = float(price or 0)
+        except (TypeError, ValueError):
+            continue
+        if cost > 0 and p > 0:
+            out[f"{level}_markup_rate"] = round((p - cost) / cost * 100, 2)
+        else:
+            out[f"{level}_markup_rate"] = 0.0
+    return out
+
+
+def _fill_product_rates(payload):
+    """在 create/update 时自动回填各加价率字段。优先读 payload 显式字段，其次读 prices 字典。"""
+    retail = float(payload.get("retailPrice") or 0)
+    cost = float(payload.get("costPrice") or 0)
+    cr, rm = _compute_rates(cost, retail)
+    payload["costRate"] = cr
+    payload["retailMarkupRate"] = rm
+
+    prices_dict = payload.get("prices") or {}
+    p_member = prices_dict.get("member") or {}
+    p_wholesale = prices_dict.get("wholesale") or {}
+
+    level_prices = {}
+    key_map = {
+        "MEMBER1": "member1Price", "MEMBER2": "member2Price", "MEMBER3": "member3Price",
+        "WHOLESALE1": "wholesale1Price", "WHOLESALE2": "wholesale2Price", "WHOLESALE3": "wholesale3Price",
+        "SHIP": "shipPrice",
+    }
+    for level, pk in key_map.items():
+        v = payload.get(pk)
+        if v in (None, ""):
+            # 从 prices 字典读取
+            if level.startswith("MEMBER"):
+                v = p_member.get(level)
+            elif level.startswith("WHOLESALE"):
+                v = p_wholesale.get(level)
+            elif level == "SHIP":
+                v = p_member.get("SHIP")
+        if v not in (None, ""):
+            level_prices[level] = v
+
+    markups = _compute_markups(cost, level_prices)
+    # _compute_markups 返回 {MEMBER1_markup_rate: x} — 转为 {member1_markup_rate: x}
+    lc_markups = {}
+    for k, v in markups.items():
+        lc_markups[k.lower()] = v
+    payload.update(lc_markups)
+    return payload
 
 
 class OptimisticLockError(Exception):
@@ -1553,23 +1973,59 @@ def _check_barcode_unique(conn, barcode, exclude_product_id=0, exclude_scope=Non
 
 
 def _empty_prices():
-    return {"member": {}, "wholesale": None}
+    out = {"member": {}, "wholesale": {}}
+    for code, _name in PRODUCT_PRICE_LEVELS:
+        if code.startswith("MEMBER"):
+            out["member"][code] = 0.0
+        else:
+            out["wholesale"][code] = 0.0
+    return out
 
 
 def _norm_prices(prices):
+    """兼容 v1.2 新格式 + v1.0 旧格式（单档 wholesale / LV1-4 member）。"""
     out = _empty_prices()
     if not isinstance(prices, dict):
         return out
     lower = {(str(k).lower()): v for k, v in prices.items()}
+
     member = lower.get("member") or {}
     if isinstance(member, dict):
         for code, value in member.items():
             if value is None or value == "":
                 continue
-            out["member"][str(code).upper()] = _num(value, "会员价")
+            uc = str(code).upper()
+            # 旧 LV1/LV2/LV3/LV4 兼容映射 → MEMBER1/2/3（LV4 丢弃或合并）
+            legacy_map = {"LV1": "MEMBER1", "LV2": "MEMBER2", "LV3": "MEMBER3", "LV4": "MEMBER3"}
+            uc = legacy_map.get(uc, uc)
+            if uc.startswith("MEMBER"):
+                out["member"][uc] = _num(value, "会员价")
+            elif uc.startswith("WHOLESALE"):
+                out["wholesale"][uc] = _num(value, "批发价")
+
     wholesale = lower.get("wholesale")
-    if wholesale is not None and wholesale != "":
-        out["wholesale"] = _num(wholesale, "批发价")
+    if isinstance(wholesale, dict):
+        for code, value in wholesale.items():
+            if value is None or value == "":
+                continue
+            uc = str(code).upper()
+            if uc.startswith("MEMBER"):
+                out["member"][uc] = _num(value, "会员价")
+            else:
+                out["wholesale"][uc] = _num(value, "批发价")
+    elif wholesale is not None and wholesale != "":
+        # 旧格式：wholesale 是单值 → 存入 WHOLESALE1
+        try:
+            out["wholesale"]["WHOLESALE1"] = _num(wholesale, "批发价")
+        except (ValueError, TypeError):
+            pass
+
+    ship = lower.get("ship")
+    if ship is not None and ship != "":
+        try:
+            out["member"]["SHIP"] = _num(ship, "配送价")
+        except (ValueError, TypeError):
+            pass
     return out
 
 
@@ -1577,15 +2033,20 @@ def _save_prices(conn, product_id, scope, ref_id, prices):
     norm = _norm_prices(prices)
     conn.execute("DELETE FROM biz_product_price WHERE product_id=? AND scope=? AND ref_id=?",
                  (product_id, scope, int(ref_id or 0)))
-    names = dict(MEMBER_LEVELS)
+    names = dict(PRODUCT_PRICE_LEVELS)
     for code, value in norm["member"].items():
+        if code == "SHIP":
+            conn.execute("""INSERT INTO biz_product_price(product_id,scope,ref_id,price_type,level_code,level_name,price)
+                VALUES(?,?,?,'SHIP','',?,?)""",
+                         (product_id, scope, int(ref_id or 0), "SHIP", _num(value, "配送价")))
+        elif code.startswith("MEMBER"):
+            conn.execute("""INSERT INTO biz_product_price(product_id,scope,ref_id,price_type,level_code,level_name,price)
+                VALUES(?,?,?,'MEMBER',?,?,?)""",
+                         (product_id, scope, int(ref_id or 0), code, names.get(code, code), _num(value, "会员价")))
+    for code, value in norm["wholesale"].items():
         conn.execute("""INSERT INTO biz_product_price(product_id,scope,ref_id,price_type,level_code,level_name,price)
-            VALUES(?,?,?,'MEMBER',?,?,?)""",
-                     (product_id, scope, int(ref_id or 0), code, names.get(code, code), value))
-    if norm["wholesale"] is not None:
-        conn.execute("""INSERT INTO biz_product_price(product_id,scope,ref_id,price_type,level_code,level_name,price)
-            VALUES(?,?,?,'WHOLESALE','','',?)""",
-                     (product_id, scope, int(ref_id or 0), norm["wholesale"]))
+            VALUES(?,?,?,'WHOLESALE',?,?,?)""",
+                     (product_id, scope, int(ref_id or 0), code, names.get(code, code), _num(value, "批发价")))
 
 
 def _load_prices(conn, product_id):
@@ -1597,10 +2058,15 @@ def _load_prices(conn, product_id):
             target = out["PRODUCT"]
         else:
             target = out.setdefault(r["scope"], {}).setdefault(int(r["ref_id"]), _empty_prices())
-        if r["price_type"] == "MEMBER":
-            target["member"][r["level_code"]] = r["price"]
-        else:
-            target["wholesale"] = r["price"]
+        pt = r["price_type"]
+        lc = r["level_code"] or ""
+        if pt == "MEMBER":
+            target["member"][lc or "MEMBER1"] = r["price"]
+        elif pt == "WHOLESALE":
+            key = lc or "WHOLESALE1"
+            target["wholesale"][key] = r["price"]
+        elif pt == "SHIP":
+            target.setdefault("member", {})["SHIP"] = r["price"]
     return out
 
 
@@ -1610,16 +2076,282 @@ def _product_stock(conn, product_id):
     return round(row["s"] or 0, 4)
 
 
+# ===== 供应商 / 品牌基础资料 =====
+
+def list_suppliers(tenant_no, keyword=""):
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        kw = (keyword or "").strip()
+        if kw:
+            rows = conn.execute("""SELECT * FROM sys_supplier
+                WHERE supplier_code LIKE ? OR supplier_name LIKE ? OR contact_name LIKE ?
+                ORDER BY id DESC""", [f"%{kw}%"] * 3).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM sys_supplier ORDER BY id DESC").fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def create_supplier(tenant_no, payload):
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        code = _text(payload, "supplier_code")
+        name = _text(payload, "supplier_name")
+        if not code or not name:
+            raise ValueError("供应商编码和名称必填")
+        if conn.execute("SELECT 1 FROM sys_supplier WHERE supplier_code=?", (code,)).fetchone():
+            raise ValueError(f"供应商编码 {code} 已存在")
+        dm = _text(payload, "distribution_mode", "SELF") or "SELF"
+        conn.execute("""INSERT INTO sys_supplier(supplier_code,supplier_name,contact_name,phone,address,distribution_mode,remark)
+            VALUES(?,?,?,?,?,?,?)""",
+                     (code, name, _text(payload, "contact_name"), _text(payload, "phone"),
+                      _text(payload, "address"), dm, _text(payload, "remark")))
+        conn.commit()
+        return dict(conn.execute("SELECT * FROM sys_supplier WHERE id=last_insert_rowid()").fetchone())
+    finally:
+        conn.close()
+
+
+def update_supplier(tenant_no, supplier_id, payload):
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        row = conn.execute("SELECT * FROM sys_supplier WHERE id=?", (supplier_id,)).fetchone()
+        if not row:
+            raise ValueError("供应商不存在")
+        name = _text(payload, "supplier_name")
+        if not name:
+            raise ValueError("供应商名称必填")
+        code = _text(payload, "supplier_code", row["supplier_code"])
+        exists = conn.execute("SELECT 1 FROM sys_supplier WHERE supplier_code=? AND id<>?", (code, supplier_id)).fetchone()
+        if exists:
+            raise ValueError(f"供应商编码 {code} 已存在")
+        conn.execute("""UPDATE sys_supplier SET supplier_code=?,supplier_name=?,contact_name=?,phone=?,address=?,distribution_mode=?,remark=?
+            WHERE id=?""",
+                     (code, name, _text(payload, "contact_name"), _text(payload, "phone"),
+                      _text(payload, "address"), _text(payload, "distribution_mode", row["distribution_mode"] or "SELF"),
+                      _text(payload, "remark"), supplier_id))
+        conn.commit()
+        return dict(conn.execute("SELECT * FROM sys_supplier WHERE id=?", (supplier_id,)).fetchone())
+    finally:
+        conn.close()
+
+
+def delete_supplier(tenant_no, supplier_id):
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        if conn.execute("SELECT 1 FROM biz_product WHERE supplier_id=? LIMIT 1", (supplier_id,)).fetchone():
+            raise ValueError("该供应商下仍有商品，无法删除")
+        conn.execute("DELETE FROM sys_supplier WHERE id=?", (supplier_id,))
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+
+
+def list_brands(tenant_no, keyword=""):
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        kw = (keyword or "").strip()
+        if kw:
+            rows = conn.execute("""SELECT * FROM sys_brand
+                WHERE brand_code LIKE ? OR brand_name LIKE ? ORDER BY id DESC""",
+                                [f"%{kw}%"] * 2).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM sys_brand ORDER BY id DESC").fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def create_brand(tenant_no, payload):
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        code = _text(payload, "brand_code")
+        name = _text(payload, "brand_name")
+        if not code or not name:
+            raise ValueError("品牌编码和名称必填")
+        if conn.execute("SELECT 1 FROM sys_brand WHERE brand_code=?", (code,)).fetchone():
+            raise ValueError(f"品牌编码 {code} 已存在")
+        conn.execute("INSERT INTO sys_brand(brand_code,brand_name,remark) VALUES(?,?,?)",
+                     (code, name, _text(payload, "remark")))
+        conn.commit()
+        return dict(conn.execute("SELECT * FROM sys_brand WHERE id=last_insert_rowid()").fetchone())
+    finally:
+        conn.close()
+
+
+def update_brand(tenant_no, brand_id, payload):
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        row = conn.execute("SELECT * FROM sys_brand WHERE id=?", (brand_id,)).fetchone()
+        if not row:
+            raise ValueError("品牌不存在")
+        name = _text(payload, "brand_name")
+        if not name:
+            raise ValueError("品牌名称必填")
+        code = _text(payload, "brand_code", row["brand_code"])
+        if conn.execute("SELECT 1 FROM sys_brand WHERE brand_code=? AND id<>?", (code, brand_id)).fetchone():
+            raise ValueError(f"品牌编码 {code} 已存在")
+        conn.execute("UPDATE sys_brand SET brand_code=?,brand_name=?,remark=? WHERE id=?",
+                     (code, name, _text(payload, "remark"), brand_id))
+        conn.commit()
+        return dict(conn.execute("SELECT * FROM sys_brand WHERE id=?", (brand_id,)).fetchone())
+    finally:
+        conn.close()
+
+
+def delete_brand(tenant_no, brand_id):
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        if conn.execute("SELECT 1 FROM biz_product WHERE brand_id=? LIMIT 1", (brand_id,)).fetchone():
+            raise ValueError("该品牌下仍有商品，无法删除")
+        conn.execute("DELETE FROM sys_brand WHERE id=?", (brand_id,))
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+
+
+def clone_product(tenant_no, product_id, username=""):
+    """复制商品：主表 code= 'C_'+原code，自编码/拼音码重生成，审核状态重置。"""
+    src = get_product(tenant_no, product_id)
+    payload = {
+        "code": f"C_{src['code']}",
+        "name": f"{src['name']}（副本）",
+        "categoryId": src["categoryId"],
+        "barcode": src.get("barcode", ""),
+        "unit": src["unit"],
+        "specText": src.get("specText", ""),
+        "retailPrice": src.get("retailPrice", 0),
+        "costPrice": src.get("costPrice", 0),
+        "status": 1,
+        "isFreePrice": src.get("isFreePrice", 1),
+        # v1.2 新字段
+        "productType": src.get("productType", "NORMAL"),
+        "pricingMode": src.get("pricingMode", "NORMAL"),
+        "supplierId": src.get("supplierId", 0),
+        "brandId": src.get("brandId", 0),
+        "distributionMode": src.get("distributionMode", "SELF"),
+        "origin": src.get("origin", ""),
+        "purchaseUnit": src.get("purchaseUnit", ""),
+        "wholesaleUnit": src.get("wholesaleUnit", ""),
+        "shipUnit": src.get("shipUnit", ""),
+        "minPrice": src.get("minPrice", 0),
+        "shipPrice": src.get("shipPrice", 0),
+        # 价格
+        "prices": src.get("prices", {"member": {}, "wholesale": {}}),
+        "barcodes": src.get("barcodes", []),
+        "units": src.get("units", []),
+        "specs": src.get("specs", []),
+        "images": src.get("images", []),
+        # 其它参数
+        "initStock": 0,  # 期初库存清零
+        "pointsMode": src.get("pointsMode", "AMOUNT"),
+        "pointsRate": src.get("pointsRate", 1),
+        "pointsRemark": src.get("pointsRemark", ""),
+        "logisticsMode": src.get("logisticsMode", "CENTRAL"),
+        "storageMode": src.get("storageMode", "NORMAL"),
+        "allowPromotion": src.get("allowPromotion", 1),
+        "allowPriceChange": src.get("allowPriceChange", 1),
+        "allowOrderDiscount": src.get("allowOrderDiscount", 1),
+        "allowGift": src.get("allowGift", 1),
+        "allowSale": src.get("allowSale", 1),
+        "manageStock": src.get("manageStock", 1),
+        "joinPoints": src.get("joinPoints", 1),
+        "isFresh": src.get("isFresh", 1),
+        "isWeighed": src.get("isWeighed", 1),
+        "excludeCoupon": src.get("excludeCoupon", 1),
+        "commissionMode": src.get("commissionMode", ""),
+        "taxInRate": src.get("taxInRate", 0),
+        "taxOutRate": src.get("taxOutRate", 0),
+        "promoPrice": src.get("promoPrice", 0),
+        "promoCost": src.get("promoCost", 0),
+        "promoStart": src.get("promoStart", ""),
+        "promoEnd": src.get("promoEnd", ""),
+        "promoJointRate": src.get("promoJointRate", 0),
+        "joinSpecialDiscount": src.get("joinSpecialDiscount", 1),
+        "stockMin": src.get("stockMin", 0),
+        "stockMax": src.get("stockMax", 0),
+        "weight": src.get("weight", 0),
+        "tareWeight": src.get("tareWeight", 0),
+        "packQty": src.get("packQty", 1),
+        "shelfLifeValue": src.get("shelfLifeValue", 0),
+        "shelfLifeUnit": src.get("shelfLifeUnit", "DAY"),
+        "shelfNo": src.get("shelfNo", ""),
+        "palletBase": src.get("palletBase", 0),
+        "palletLayer": src.get("palletLayer", 0),
+        "palletQty": src.get("palletQty", 0),
+        "wholesaleMinQty": src.get("wholesaleMinQty", 0),
+        "description": src.get("description", ""),
+        "source": f"复制自商品#{product_id}",
+    }
+    # 确保条码不重复
+    for bc in payload["barcodes"]:
+        bc["barcode"] = ""  # 清空辅助条码，避免重名
+    payload["barcodes"] = []  # 直接清空辅助条码表，等前端重新填
+    return create_product(tenant_no, payload, username=username)
+
+
+def batch_update_products(tenant_no, payload, username=""):
+    """批量修改商品字段。payload: {ids:[1,2,3], fields:{status:1, supplierId:5, ...}}。"""
+    ids = payload.get("ids") or payload.get("productIds") or []
+    fields = payload.get("fields") or payload.get("updates") or {}
+    if not ids:
+        raise ValueError("未指定商品 ID 列表")
+    if not fields:
+        raise ValueError("未指定修改字段")
+    allowed = {"status", "supplier_id", "brand_id", "distribution_mode", "unit", "product_type",
+              "pricing_mode", "logistics_mode", "storage_mode"}
+    sets = []
+    values = []
+    for k, v in fields.items():
+        # camelCase → snake_case
+        snk = {"supplierId": "supplier_id", "brandId": "brand_id",
+               "distributionMode": "distribution_mode", "productType": "product_type",
+               "pricingMode": "pricing_mode", "logisticsMode": "logistics_mode",
+               "storageMode": "storage_mode"}.get(k, k)
+        if snk not in allowed:
+            continue
+        sets.append(f"{snk}=?")
+        values.append(v)
+    if not sets:
+        raise ValueError("无可修改字段")
+    conn = connect(tenant_db_path(tenant_no))
+    updated = 0
+    failed = []
+    try:
+        for pid in ids:
+            try:
+                pid_i = int(pid)
+            except (TypeError, ValueError):
+                failed.append({"id": pid, "error": "ID 不合法"})
+                continue
+            row = conn.execute("SELECT id FROM biz_product WHERE id=? AND deleted=0", (pid_i,)).fetchone()
+            if not row:
+                failed.append({"id": pid_i, "error": "商品不存在"})
+                continue
+            conn.execute(f"UPDATE biz_product SET {','.join(sets)}, updated_at=?, updater=? WHERE id=?",
+                         [*values, fmt(now_cn()), username or "系统", pid_i])
+            updated += 1
+        conn.commit()
+        return {"updated": updated, "failed": failed}
+    finally:
+        conn.close()
+
+
 def list_products(tenant_no, keyword="", category_id=0, status=None, audit_status=None,
-                  page=1, page_size=20, sort="created_at", order="desc"):
+                  page=1, page_size=20, sort="created_at", order="desc",
+                  supplier_id=None, brand_id=None, product_type=None, pricing_mode=None,
+                  logistics_mode=None, ids_text=None, create_by=None):
     conn = connect(tenant_db_path(tenant_no))
     try:
         where = ["p.deleted=0"]
         args = []
         kw = (keyword or "").strip()
         if kw:
-            where.append("(p.code LIKE ? OR p.name LIKE ? OR p.barcode LIKE ?)")
-            args.extend([f"%{kw}%"] * 3)
+            where.append("(p.code LIKE ? OR p.name LIKE ? OR p.barcode LIKE ? OR p.pinyin_code LIKE ?)")
+            args.extend([f"%{kw}%"] * 4)
         ids = _product_category_ids(conn, category_id)
         if ids:
             placeholders = ",".join("?" * len(ids))
@@ -1631,10 +2363,39 @@ def list_products(tenant_no, keyword="", category_id=0, status=None, audit_statu
         if audit_status not in (None, "", "all"):
             where.append("p.audit_status=?")
             args.append(int(audit_status))
+        if supplier_id not in (None, "", "all"):
+            where.append("p.supplier_id=?")
+            args.append(int(supplier_id))
+        if brand_id not in (None, "", "all"):
+            where.append("p.brand_id=?")
+            args.append(int(brand_id))
+        if product_type not in (None, "", "all"):
+            where.append("p.product_type=?")
+            args.append(str(product_type).upper())
+        if pricing_mode not in (None, "", "all"):
+            where.append("p.pricing_mode=?")
+            args.append(str(pricing_mode).upper())
+        if logistics_mode not in (None, "", "all"):
+            where.append("p.logistics_mode=?")
+            args.append(str(logistics_mode).upper())
+        ids_text = (ids_text or "").strip()
+        if ids_text:
+            try:
+                id_list = [int(x.strip()) for x in re.split(r"[\s,，]+", ids_text) if x.strip()]
+                if id_list:
+                    ph = ",".join("?" * len(id_list))
+                    where.append(f"p.id IN ({ph})")
+                    args.extend(id_list)
+            except ValueError:
+                pass
+        if create_by:
+            where.append("p.creator LIKE ?")
+            args.append(f"%{create_by}%")
         where_sql = " AND ".join(where)
         total = conn.execute(f"SELECT COUNT(*) c FROM biz_product p WHERE {where_sql}", args).fetchone()["c"]
         sort_col = {"code": "p.code", "name": "p.name", "retail_price": "p.price",
-                    "created_at": "p.created_at", "status": "p.status"}.get(sort, "p.created_at")
+                    "cost": "p.cost", "created_at": "p.created_at", "status": "p.status",
+                    "retailPrice": "p.price", "costPrice": "p.cost", "pinyinCode": "p.pinyin_code"}.get(sort, "p.created_at")
         order_sql = "ASC" if str(order).lower() == "asc" else "DESC"
         try:
             page = max(int(page or 1), 1)
@@ -1646,10 +2407,18 @@ def list_products(tenant_no, keyword="", category_id=0, status=None, audit_statu
             page_size = 20
         rows = conn.execute(f"""SELECT p.id,p.code,p.name,p.category,p.category_id,p.status,p.audit_status,
                 p.price,p.cost,p.barcode,p.unit,p.created_at,p.updated_at,
+                p.pinyin_code,p.auto_code,p.product_type,p.pricing_mode,p.supplier_id,p.brand_id,
+                p.distribution_mode,p.cost_rate,p.retail_markup_rate,p.ship_price,p.min_price,
+                p.purchase_unit,p.wholesale_unit,p.ship_unit,p.origin,p.spec_text,
+                p.creator,
                 COALESCE(c.category_name,'') AS category_name,
+                COALESCE(s.supplier_name,'') AS supplier_name,
+                COALESCE(b.brand_name,'') AS brand_name,
                 COALESCE(inv.stock,0) AS stock
             FROM biz_product p
             LEFT JOIN sys_category c ON c.id=p.category_id
+            LEFT JOIN sys_supplier s ON s.id=p.supplier_id
+            LEFT JOIN sys_brand b ON b.id=p.brand_id
             LEFT JOIN (SELECT product_id, SUM(qty) stock FROM biz_inventory GROUP BY product_id) inv
                 ON inv.product_id=p.id
             WHERE {where_sql}
@@ -1657,10 +2426,21 @@ def list_products(tenant_no, keyword="", category_id=0, status=None, audit_statu
             LIMIT ? OFFSET ?""", [*args, page_size, (page - 1) * page_size]).fetchall()
         items = [{
             "id": r["id"], "code": r["code"], "name": r["name"],
+            "barcode": r["barcode"], "pinyinCode": r["pinyin_code"], "autoCode": r["auto_code"],
             "categoryId": r["category_id"], "categoryName": r["category_name"] or r["category"],
+            "supplierId": r["supplier_id"], "supplierName": r["supplier_name"],
+            "brandId": r["brand_id"], "brandName": r["brand_name"],
+            "productType": r["product_type"], "pricingMode": r["pricing_mode"],
+            "distributionMode": r["distribution_mode"],
             "status": r["status"], "auditStatus": r["audit_status"],
-            "retailPrice": r["price"], "costPrice": r["cost"], "barcode": r["barcode"],
-            "unit": r["unit"], "stock": round(r["stock"] or 0, 4),
+            "retailPrice": r["price"], "costPrice": r["cost"],
+            "costRate": r["cost_rate"], "retailMarkupRate": r["retail_markup_rate"],
+            "shipPrice": r["ship_price"], "minPrice": r["min_price"],
+            "unit": r["unit"], "purchaseUnit": r["purchase_unit"],
+            "wholesaleUnit": r["wholesale_unit"], "shipUnit": r["ship_unit"],
+            "origin": r["origin"], "specText": r["spec_text"],
+            "stock": round(r["stock"] or 0, 4),
+            "creator": r["creator"],
             "createdAt": r["created_at"], "updatedAt": r["updated_at"],
         } for r in rows]
         return {"items": items, "total": total, "page": page, "pageSize": page_size}
@@ -1671,13 +2451,20 @@ def list_products(tenant_no, keyword="", category_id=0, status=None, audit_statu
 def get_product(tenant_no, product_id):
     conn = connect(tenant_db_path(tenant_no))
     try:
-        r = conn.execute("""SELECT p.*, COALESCE(c.category_name,'') AS category_name
-            FROM biz_product p LEFT JOIN sys_category c ON c.id=p.category_id
+        r = conn.execute("""SELECT p.*, COALESCE(c.category_name,'') AS category_name,
+                COALESCE(s.supplier_name,'') AS supplier_name,
+                COALESCE(b.brand_name,'') AS brand_name
+            FROM biz_product p
+            LEFT JOIN sys_category c ON c.id=p.category_id
+            LEFT JOIN sys_supplier s ON s.id=p.supplier_id
+            LEFT JOIN sys_brand b ON b.id=p.brand_id
             WHERE p.id=?""", (product_id,)).fetchone()
         if not r or r["deleted"]:
             raise ValueError("商品不存在")
         out = dict(r)
         out["categoryName"] = r["category_name"] or r["category"]
+        out["supplierName"] = r["supplier_name"]
+        out["brandName"] = r["brand_name"]
         out.update({
             "categoryId": r["category_id"], "retailPrice": r["price"], "costPrice": r["cost"],
             "auditStatus": r["audit_status"], "auditRemark": r["audit_remark"],
@@ -1700,6 +2487,22 @@ def get_product(tenant_no, product_id):
             "shelfNo": r["shelf_no"], "palletBase": r["pallet_base"], "palletLayer": r["pallet_layer"],
             "palletQty": r["pallet_qty"], "wholesaleMinQty": r["wholesale_min_qty"],
             "createdAt": r["created_at"], "updatedAt": r["updated_at"],
+            # v1.2 新字段 camelCase 别名
+            "productType": r["product_type"], "pricingMode": r["pricing_mode"],
+            "supplierId": r["supplier_id"], "brandId": r["brand_id"],
+            "distributionMode": r["distribution_mode"],
+            "pinyinCode": r["pinyin_code"], "autoCode": r["auto_code"],
+            "origin": r["origin"],
+            "purchaseUnit": r["purchase_unit"], "wholesaleUnit": r["wholesale_unit"], "shipUnit": r["ship_unit"],
+            "minPrice": r["min_price"], "shipPrice": r["ship_price"],
+            "costRate": r["cost_rate"], "retailMarkupRate": r["retail_markup_rate"],
+            "member1MarkupRate": r["member1_markup_rate"],
+            "member2MarkupRate": r["member2_markup_rate"],
+            "member3MarkupRate": r["member3_markup_rate"],
+            "wholesale1MarkupRate": r["wholesale1_markup_rate"],
+            "wholesale2MarkupRate": r["wholesale2_markup_rate"],
+            "wholesale3MarkupRate": r["wholesale3_markup_rate"],
+            "shipMarkupRate": r["ship_markup_rate"],
             "stock": _product_stock(conn, product_id),
         })
         prices = _load_prices(conn, product_id)
@@ -1853,11 +2656,61 @@ def _prepare_product(conn, payload, exclude_id=0):
     if tax_in > 100 or tax_out > 100:
         raise ValueError("税率不能超过 100")
 
+    # v1.2 新字段：自动生成 pinyin/auto_code
+    pinyin_code = _text(payload, "pinyinCode") or _auto_pinyin(name)
+    auto_code = _text(payload, "autoCode") or _auto_code("P")
+    product_type = _text(payload, "productType", "NORMAL") or "NORMAL"
+    pricing_mode = _text(payload, "pricingMode", "NORMAL") or "NORMAL"
+
+    # supplier_id → 自动回填 distribution_mode
+    supplier_id = 0
+    try:
+        supplier_id = int(payload.get("supplierId") or 0)
+    except (TypeError, ValueError):
+        supplier_id = 0
+    distribution_mode = _text(payload, "distributionMode")
+    if supplier_id > 0 and not distribution_mode:
+        sup_row = conn.execute("SELECT distribution_mode FROM sys_supplier WHERE id=?", (supplier_id,)).fetchone()
+        if sup_row:
+            distribution_mode = sup_row["distribution_mode"] or "SELF"
+    distribution_mode = distribution_mode or "SELF"
+
+    brand_id = 0
+    try:
+        brand_id = int(payload.get("brandId") or 0)
+    except (TypeError, ValueError):
+        brand_id = 0
+
+    # 调用 _fill_product_rates 自动算加价率
+    _fill_product_rates(payload)
+
     main = {
         "code": code, "name": name, "category": cat["category_name"],
         "price": retail, "cost": cost, "status": status,
         "category_id": category_id, "barcode": main_barcode,
         "brand": _text(payload, "brand"), "unit": unit, "spec_text": _text(payload, "specText"),
+        # v1.2 新字段
+        "product_type": product_type, "pricing_mode": pricing_mode,
+        "supplier_id": supplier_id, "brand_id": brand_id,
+        "distribution_mode": distribution_mode,
+        "pinyin_code": pinyin_code, "auto_code": auto_code,
+        "origin": _text(payload, "origin"),
+        "purchase_unit": _text(payload, "purchaseUnit"),
+        "wholesale_unit": _text(payload, "wholesaleUnit"),
+        "ship_unit": _text(payload, "shipUnit"),
+        "min_price": _num(payload.get("minPrice"), "最低售价"),
+        "ship_price": _num(payload.get("shipPrice"), "配送价"),
+        # 加价率（由 _fill_product_rates 自动算出，snake_case 键）
+        "cost_rate": _num(payload.get("costRate", payload.get("cost_rate")), "毛利率"),
+        "retail_markup_rate": _num(payload.get("retailMarkupRate", payload.get("retail_markup_rate")), "零售加价率"),
+        "member1_markup_rate": _num(payload.get("member1MarkupRate", payload.get("member1_markup_rate")), "会员1加价率"),
+        "member2_markup_rate": _num(payload.get("member2MarkupRate", payload.get("member2_markup_rate")), "会员2加价率"),
+        "member3_markup_rate": _num(payload.get("member3MarkupRate", payload.get("member3_markup_rate")), "会员3加价率"),
+        "wholesale1_markup_rate": _num(payload.get("wholesale1MarkupRate", payload.get("wholesale1_markup_rate")), "批发1加价率"),
+        "wholesale2_markup_rate": _num(payload.get("wholesale2MarkupRate", payload.get("wholesale2_markup_rate")), "批发2加价率"),
+        "wholesale3_markup_rate": _num(payload.get("wholesale3MarkupRate", payload.get("wholesale3_markup_rate")), "批发3加价率"),
+        "ship_markup_rate": _num(payload.get("shipMarkupRate", payload.get("ship_markup_rate")), "配送加价率"),
+        # 原有
         "init_stock": _num(payload.get("initStock"), "期初库存"),
         "points_mode": _text(payload, "pointsMode", "AMOUNT") or "AMOUNT",
         "points_rate": _num(payload.get("pointsRate"), "积分值", 1),

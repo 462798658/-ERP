@@ -429,6 +429,13 @@ def handle(method, path, query, body, headers, ip):
             page=page, page_size=page_size,
             sort=query.get("sort", ["created_at"])[0],
             order=query.get("order", ["desc"])[0],
+            supplier_id=query.get("supplierId", [""])[0] or None,
+            brand_id=query.get("brandId", [""])[0] or None,
+            product_type=query.get("productType", [""])[0] or None,
+            pricing_mode=query.get("pricingMode", [""])[0] or None,
+            logistics_mode=query.get("logisticsMode", [""])[0] or None,
+            ids_text=query.get("idsText", [""])[0] or None,
+            create_by=query.get("createBy", [""])[0] or None,
         )
 
     if path == "/api/basedata/products/export" and method == "GET":
@@ -492,6 +499,125 @@ def handle(method, path, query, body, headers, ip):
         db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
                "PRODUCT_CREATED", f"[{product['code']}]{product['name']}", ip)
         return 200, {"product": product}
+
+    # ===== 复制商品 =====
+    product_clone_match = re.match(r"^/api/basedata/products/(\d+)/clone$", path)
+    if product_clone_match and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:list"):
+            raise ApiError(403, "当前角色无商品资料菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:list:clone"):
+            raise ApiError(403, "按钮权限校验未通过：无复制商品权限")
+        product_id = int(product_clone_match.group(1))
+        try:
+            product = db.clone_product(tenant_no, product_id, username=payload.get("name", ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+               "PRODUCT_CLONED", f"从 #{product_id} 复制 → [{product['code']}]{product['name']}", ip)
+        return 200, {"product": product}
+
+    # ===== 批量修改商品 =====
+    if path == "/api/basedata/products/batch-update" and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:list"):
+            raise ApiError(403, "当前角色无商品资料菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:list:batch"):
+            raise ApiError(403, "按钮权限校验未通过：无批量修改权限")
+        try:
+            result = db.batch_update_products(tenant_no, json_body(body), username=payload.get("name", ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+               "PRODUCT_BATCH_UPDATED", f"批量修改成功 {result['updated']} 失败 {len(result['failed'])}", ip)
+        return 200, result
+
+    # ===== 货商 / 品牌 基础资料 =====
+    if path == "/api/basedata/suppliers" and method == "GET":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        return 200, {"suppliers": db.list_suppliers(tenant_no, keyword=(query.get("keyword", [""])[0] or "").strip())}
+
+    if path == "/api/basedata/suppliers" and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:supplier:list:add"):
+            raise ApiError(403, "按钮权限校验未通过：无新增货商权限")
+        try:
+            item = db.create_supplier(tenant_no, json_body(body))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+               "SUPPLIER_CREATED", f"[{item['supplier_code']}]{item['supplier_name']}", ip)
+        return 200, {"supplier": item}
+
+    supplier_match = re.match(r"^/api/basedata/suppliers/(\d+)$", path)
+    if supplier_match:
+        supplier_id = int(supplier_match.group(1))
+        if method == "PUT":
+            payload, tenant = tenant_ctx(headers)
+            tenant_no = tenant["tenant_no"]
+            if not db.role_has_button(tenant_no, payload["role"], "basedata:supplier:list:edit"):
+                raise ApiError(403, "按钮权限校验未通过：无编辑货商权限")
+            try:
+                item = db.update_supplier(tenant_no, supplier_id, json_body(body))
+            except ValueError as e:
+                raise ApiError(400, str(e))
+            return 200, {"supplier": item}
+        if method == "DELETE":
+            payload, tenant = tenant_ctx(headers)
+            tenant_no = tenant["tenant_no"]
+            if not db.role_has_button(tenant_no, payload["role"], "basedata:supplier:list:delete"):
+                raise ApiError(403, "按钮权限校验未通过：无删除货商权限")
+            try:
+                db.delete_supplier(tenant_no, supplier_id)
+            except ValueError as e:
+                raise ApiError(400, str(e))
+            return 200, {"ok": True, "id": supplier_id}
+
+    if path == "/api/basedata/brands" and method == "GET":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        return 200, {"brands": db.list_brands(tenant_no, keyword=(query.get("keyword", [""])[0] or "").strip())}
+
+    if path == "/api/basedata/brands" and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:brand:list:add"):
+            raise ApiError(403, "按钮权限校验未通过：无新增品牌权限")
+        try:
+            item = db.create_brand(tenant_no, json_body(body))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+               "BRAND_CREATED", f"[{item['brand_code']}]{item['brand_name']}", ip)
+        return 200, {"brand": item}
+
+    brand_match = re.match(r"^/api/basedata/brands/(\d+)$", path)
+    if brand_match:
+        brand_id = int(brand_match.group(1))
+        if method == "PUT":
+            payload, tenant = tenant_ctx(headers)
+            tenant_no = tenant["tenant_no"]
+            if not db.role_has_button(tenant_no, payload["role"], "basedata:brand:list:edit"):
+                raise ApiError(403, "按钮权限校验未通过：无编辑品牌权限")
+            try:
+                item = db.update_brand(tenant_no, brand_id, json_body(body))
+            except ValueError as e:
+                raise ApiError(400, str(e))
+            return 200, {"brand": item}
+        if method == "DELETE":
+            payload, tenant = tenant_ctx(headers)
+            tenant_no = tenant["tenant_no"]
+            if not db.role_has_button(tenant_no, payload["role"], "basedata:brand:list:delete"):
+                raise ApiError(403, "按钮权限校验未通过：无删除品牌权限")
+            try:
+                db.delete_brand(tenant_no, brand_id)
+            except ValueError as e:
+                raise ApiError(400, str(e))
+            return 200, {"ok": True, "id": brand_id}
 
     product_audit_match = re.match(r"^/api/basedata/products/(\d+)/audit$", path)
     if product_audit_match and method == "POST":

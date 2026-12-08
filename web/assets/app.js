@@ -1843,6 +1843,12 @@
     selectedCategoryId: 0, keyword: '', status: '', auditStatus: '', page: 1, pageSize: 20,
     sort: 'created_at', order: 'desc', items: [], total: 0, collapsed: new Set(), categories: [],
     tableSize: localStorage.getItem('productTableSize') || 'medium',
+    // v1.2 新增
+    viewDim: 'category',
+    filters: {
+      supplierId: 0, brandId: 0, productType: '', pricingMode: '', logisticsMode: '',
+      idsText: '', createBy: '', moreOpen: false,
+    },
   };
 
   function productBtn(suffix) {
@@ -1862,6 +1868,14 @@
     if (productView.selectedCategoryId) params.set('categoryId', String(productView.selectedCategoryId));
     if (productView.status !== '') params.set('status', String(productView.status));
     if (productView.auditStatus !== '') params.set('auditStatus', String(productView.auditStatus));
+    const f = productView.filters;
+    if (f.supplierId) params.set('supplierId', String(f.supplierId));
+    if (f.brandId) params.set('brandId', String(f.brandId));
+    if (f.productType) params.set('productType', f.productType);
+    if (f.pricingMode) params.set('pricingMode', f.pricingMode);
+    if (f.logisticsMode) params.set('logisticsMode', f.logisticsMode);
+    if (f.idsText) params.set('idsText', f.idsText.trim());
+    if (f.createBy) params.set('createBy', f.createBy.trim());
     if (includePage) {
       params.set('page', String(productView.page));
       params.set('pageSize', String(productView.pageSize));
@@ -2079,36 +2093,66 @@
     const canAudit = productBtn('audit');
     const canIssue = productBtn('issue');
     const canDel = productBtn('delete');
-    const showOps = canEdit || canAudit || canIssue || canDel;
+    const canClone = productBtn('clone');
+    const canBatch = productBtn('batch');
+    const showOps = canEdit || canAudit || canIssue || canDel || canClone;
     const rows = productView.items;
-    wrap.innerHTML = `<div class="table-wrap"><table class="data">
+    const tdOps = canBatch ? `<th><input type="checkbox" id="productSelectAll"></th>` : '';
+    const colCount = 15 + (canBatch ? 1 : 0) + (showOps ? 1 : 0);
+    wrap.innerHTML = `<div class="table-wrap" style="overflow-x:auto"><table class="data" style="min-width:1600px">
       <thead><tr>
-        <th class="sortable" data-psort="code">编码${arrow('code')}</th>
-        <th class="sortable" data-psort="name">名称${arrow('name')}</th>
-        <th>分类</th><th>零售价</th><th>状态</th><th>审核状态</th><th>库存</th>
-        <th class="sortable" data-psort="created_at">创建时间${arrow('created_at')}</th>
+        ${tdOps}
+        <th class="sortable" data-psort="code">自编码${arrow('code')}</th>
+        <th class="sortable" data-psort="name">商品名称${arrow('name')}</th>
+        <th>条码</th>
+        <th>拼音简码</th>
+        <th>分类</th>
+        <th>主供应商</th>
+        <th>品牌</th>
+        <th>单位</th>
+        <th>规格</th>
+        <th>商品类型</th>
+        <th class="sortable" data-psort="retailPrice">零售价${arrow('retailPrice')}</th>
+        <th>进价</th>
+        <th>毛利率%</th>
+        <th>配送价</th>
+        <th>状态</th>
+        <th class="sortable" data-psort="created_at">建档日期${arrow('created_at')}</th>
+        <th>创建人</th>
         ${showOps ? '<th class="t-right">操作</th>' : ''}
       </tr></thead>
       <tbody>${rows.length ? rows.map((it) => {
         const audit = Number(it.audit_status ?? it.auditStatus ?? 0);
         const ops = [
+          canClone ? `<button class="btn-link" data-pclone="${it.id}">复制</button>` : '',
           canEdit ? `<button class="btn-link" data-pedit="${it.id}">编辑</button>` : '',
           canAudit && audit === 0 ? `<button class="btn-link" data-paudit="${it.id}">审核</button>` : '',
           canIssue && audit === 1 ? `<button class="btn-link" data-pissue="${it.id}">下发</button>` : '',
           canDel ? `<button class="btn-link danger" data-pdel="${it.id}">删除</button>` : '',
         ].filter(Boolean).join('');
+        const typeLabel = ({NORMAL:'普通',SPLIT:'拆分',ASSEMBLE:'组装',AUTO_SPLIT:'自动拆分',AUTO_ASSEMBLE:'自动组装',PROMO_PACK:'特价打包'})[it.productType] || '-';
         return `<tr>
-          <td class="t-strong mono">${esc(it.code || it.product_code || '-')}</td>
-          <td class="t-link">${esc(it.name || it.product_name || '-')}</td>
-          <td>${esc(it.categoryName || it.category_name || it.category_label || it.category || '-')}</td>
-          <td class="t-num">${money(it.retail_price ?? it.retailPrice ?? it.price)}</td>
+          ${canBatch ? `<td><input type="checkbox" class="product-select" data-id="${it.id}"></td>` : ''}
+          <td class="mono">${esc(it.autoCode || it.code || '-')}</td>
+          <td class="t-link">${esc(it.name || '-')}</td>
+          <td class="mono">${esc(it.barcode || '-')}</td>
+          <td class="mono">${esc(it.pinyinCode || '-')}</td>
+          <td>${esc(it.categoryName || '-')}</td>
+          <td>${esc(it.supplierName || '-')}</td>
+          <td>${esc(it.brandName || '-')}</td>
+          <td>${esc(it.unit || '-')}</td>
+          <td>${esc(it.specText || '-')}</td>
+          <td>${esc(typeLabel)}</td>
+          <td class="t-num">${money(it.retailPrice)}</td>
+          <td class="t-num">${money(it.costPrice)}</td>
+          <td class="t-num">${(it.costRate ?? 0).toFixed(1)}</td>
+          <td class="t-num">${money(it.shipPrice)}</td>
           <td>${productStatusBadge(it.status)}</td>
-          <td>${productAuditBadge(audit)}</td>
-          <td class="t-num">${num(it.stock ?? it.qty ?? it.inventory_qty)}</td>
-          <td class="mono">${esc(it.createdAt || it.created_at || '-')}</td>
+          <td class="mono">${esc(it.createdAt || '-')}</td>
+          <td>${esc(it.creator || '-')}</td>
           ${showOps ? `<td class="t-right row-ops">${ops}</td>` : ''}
         </tr>`;
-      }).join('') : `<tr><td colspan="${showOps ? 9 : 8}"><div class="pos-cart-empty">当前筛选条件下暂无商品</div></td></tr>`}</tbody>
+      }).join('') : `<tr><td colspan="${colCount}"><div class="pos-cart-empty">当前筛选条件下暂无商品</div></td></tr>`}</tbody>
     </table></div>${productPagerHTML()}`;
     wrap.querySelectorAll('[data-psort]').forEach((th) => th.addEventListener('click', () => {
       const k = th.dataset.psort;
@@ -2129,9 +2173,23 @@
       loadProducts();
     });
     wrap.querySelectorAll('[data-pedit]').forEach((b) => b.addEventListener('click', () => openProductFormPage(Number(b.dataset.pedit))));
+    wrap.querySelectorAll('[data-pclone]').forEach((b) => b.addEventListener('click', () => cloneProductUI(Number(b.dataset.pclone))));
     wrap.querySelectorAll('[data-paudit]').forEach((b) => b.addEventListener('click', () => openProductAudit(Number(b.dataset.paudit))));
     wrap.querySelectorAll('[data-pissue]').forEach((b) => b.addEventListener('click', () => openProductIssue(Number(b.dataset.pissue))));
     wrap.querySelectorAll('[data-pdel]').forEach((b) => b.addEventListener('click', () => deleteProduct(Number(b.dataset.pdel))));
+    // 全选 / 单选
+    wrap.querySelector('#productSelectAll')?.addEventListener('change', (e) => {
+      wrap.querySelectorAll('.product-select').forEach((cb) => cb.checked = e.target.checked);
+    });
+  }
+
+  async function cloneProductUI(id) {
+    if (!window.confirm('确认复制该商品？复制后将生成一个新的商品（名称带"副本"）。')) return;
+    try {
+      const r = await api(`/api/basedata/products/${id}/clone`, { method: 'POST' });
+      toast(`已复制生成商品 ${r.product.code}，即将跳转编辑页`);
+      setTimeout(() => openProductFormPage(r.product.id), 600);
+    } catch (e) { toast(e.message || '复制失败'); }
   }
 
   async function deleteProduct(id) {
@@ -2336,11 +2394,25 @@
     return `<select class="input" name="${name}"${opt.req ? ' data-required="1"' : ''}>${opts}</select>`;
   }
   function pfPriceGrid(member, wholesale, prefix = 'price') {
-    const cells = MEMBER_LEVELS.map((l) => {
+    const ml = [
+      { code: 'MEMBER1', name: '会员价1' },
+      { code: 'MEMBER2', name: '会员价2' },
+      { code: 'MEMBER3', name: '会员价3' },
+    ];
+    const wl = [
+      { code: 'WHOLESALE1', name: '批发价1' },
+      { code: 'WHOLESALE2', name: '批发价2' },
+      { code: 'WHOLESALE3', name: '批发价3' },
+    ];
+    const mc = ml.map((l) => {
       const v = member ? member[l.code] : '';
-      return `<div class="price-cell"><label>会员价-${esc(l.name)}</label><input class="input" data-num="1" name="${prefix}_member_${l.code}" value="${esc(v ?? '')}"></div>`;
+      return `<div class="price-cell"><label>${esc(l.name)}</label><input class="input" data-num="1" name="${prefix}_member_${l.code}" value="${esc(v ?? '')}"></div>`;
     }).join('');
-    return `<div class="price-grid">${cells}<div class="price-cell"><label>批发价</label><input class="input" data-num="1" name="${prefix}_wholesale" value="${esc(wholesale ?? '')}"></div></div>`;
+    const wc = wl.map((l) => {
+      const v = wholesale ? wholesale[l.code] : '';
+      return `<div class="price-cell"><label>${esc(l.name)}</label><input class="input" data-num="1" name="${prefix}_wholesale_${l.code}" value="${esc(v ?? '')}"></div>`;
+    }).join('');
+    return `<div class="price-grid"><div class="price-group-title">会员价</div>${mc}<div class="price-group-title">批发价</div>${wc}</div>`;
   }
   function pfSwitchGrid(values) {
     return `<div class="switch-grid">${PRODUCT_SWITCHES.map(([k, label]) => `<label class="switch-item"><input type="checkbox" name="${k}" ${values[k] ? 'checked' : ''}><span>${esc(label)}</span></label>`).join('')}</div>`;
@@ -2772,32 +2844,41 @@
     }
     const switchPayload = {};
     PRODUCT_SWITCHES.forEach(([k]) => { switchPayload[k] = q(k)?.checked ? 1 : 0; });
+    const priceLevels = [
+      { code: 'MEMBER1', name: '会员价1' }, { code: 'MEMBER2', name: '会员价2' }, { code: 'MEMBER3', name: '会员价3' },
+    ];
     const member = {};
-    MEMBER_LEVELS.forEach((l) => { member[l.code] = n0(`price_member_${l.code}`); });
+    priceLevels.forEach((l) => { member[l.code] = n0(`price_member_${l.code}`); });
+    const wholesale = {};
+    [{ code: 'WHOLESALE1' }, { code: 'WHOLESALE2' }, { code: 'WHOLESALE3' }].forEach((l) => {
+      wholesale[l.code] = n0(`price_wholesale_${l.code}`);
+    });
+    const loadRowMember = (tr) => {
+      const rm = {};
+      [{ code: 'MEMBER1' }, { code: 'MEMBER2' }, { code: 'MEMBER3' }].forEach((l) => { rm[l.code] = rowPrice(tr, l.code); });
+      return rm;
+    };
+    const loadRowWholesale = (tr) => {
+      const rw = {};
+      [{ code: 'WHOLESALE1' }, { code: 'WHOLESALE2' }, { code: 'WHOLESALE3' }].forEach((l) => { rw[l.code] = rowPrice(tr, l.code); });
+      return rw;
+    };
     const barcodes = [...root.querySelectorAll('#pfBarcodeRows tr')].map((tr) => ({
       barcode: rowVal(tr, 'barcode'), remark: rowVal(tr, 'remark'),
     }));
-    const units = [...root.querySelectorAll('#pfUnitRows tr')].map((tr) => {
-      const rowMember = {};
-      MEMBER_LEVELS.forEach((l) => { rowMember[l.code] = rowPrice(tr, l.code); });
-      return {
-        unitName: rowVal(tr, 'unitName'), unitBarcode: rowVal(tr, 'unitBarcode'),
-        factor: Number(rowVal(tr, 'factor') || 0), packName: rowVal(tr, 'packName'), packCode: rowVal(tr, 'packCode'),
-        costPrice: Number(rowVal(tr, 'costPrice') || 0), retailPrice: Number(rowVal(tr, 'retailPrice') || 0),
-        prices: { member: rowMember, wholesale: rowPrice(tr, 'wholesale') },
-      };
-    });
-    const specs = [...root.querySelectorAll('#pfSpecRows tr')].map((tr) => {
-      const rowMember = {};
-      MEMBER_LEVELS.forEach((l) => { rowMember[l.code] = rowPrice(tr, l.code); });
-      return {
-        specName: rowVal(tr, 'specName'), specBarcode: rowVal(tr, 'specBarcode'), specType: rowVal(tr, 'specType'),
-        retailPrice: Number(rowVal(tr, 'retailPrice') || 0), stockRatio: Number(rowVal(tr, 'stockRatio') || 0),
-        isDefault: !!tr.querySelector('[data-f="isDefault"]')?.checked,
-        status: Number(rowVal(tr, 'status') || 1),
-        prices: { member: rowMember, wholesale: rowPrice(tr, 'wholesale') },
-      };
-    });
+    const units = [...root.querySelectorAll('#pfUnitRows tr')].map((tr) => ({
+      unitName: rowVal(tr, 'unitName'), unitBarcode: rowVal(tr, 'unitBarcode'),
+      factor: Number(rowVal(tr, 'factor') || 0), packName: rowVal(tr, 'packName'), packCode: rowVal(tr, 'packCode'),
+      costPrice: Number(rowVal(tr, 'costPrice') || 0), retailPrice: Number(rowVal(tr, 'retailPrice') || 0),
+      prices: { member: loadRowMember(tr), wholesale: loadRowWholesale(tr) },
+    }));
+    const specs = [...root.querySelectorAll('#pfSpecRows tr')].map((tr) => ({
+      specName: rowVal(tr, 'specName'), specBarcode: rowVal(tr, 'specBarcode'), specType: rowVal(tr, 'specType'),
+      retailPrice: Number(rowVal(tr, 'retailPrice') || 0), stockRatio: Number(rowVal(tr, 'stockRatio') || 0),
+      isDefault: !!tr.querySelector('[data-f="isDefault"]')?.checked,
+      status: Number(rowVal(tr, 'status') || 1),
+      prices: { member: loadRowMember(tr), wholesale: loadRowWholesale(tr) },
+    }));
     const payload = {
       code: sval('code'), name: sval('name'), categoryId: Number(sval('categoryId') || 0),
       barcode: sval('barcode'), brand: sval('brand'), unit: sval('unit'), specText: sval('specText'),
@@ -2805,6 +2886,16 @@
       pointsMode: sval('pointsMode'), pointsRate: n0('pointsRate'), pointsRemark: sval('pointsRemark'),
       logisticsMode: sval('logisticsMode'), storageMode: sval('storageMode'),
       retailPrice: n0('retailPrice'), costPrice: n0('costPrice'),
+      // v1.2 新字段
+      productType: sval('productType') || 'NORMAL',
+      pricingMode: sval('pricingMode') || 'NORMAL',
+      supplierId: Number(sval('supplierId') || 0),
+      brandId: Number(sval('brandId') || 0),
+      distributionMode: sval('distributionMode') || '',
+      pinyinCode: sval('pinyinCode'), autoCode: sval('autoCode'),
+      origin: sval('origin'),
+      purchaseUnit: sval('purchaseUnit'), wholesaleUnit: sval('wholesaleUnit'), shipUnit: sval('shipUnit'),
+      minPrice: n0('minPrice'), shipPrice: n0('shipPrice'),
       ...switchPayload,
       commissionMode: sval('commissionMode'), taxInRate: n0('taxInRate'), taxOutRate: n0('taxOutRate'),
       promoPrice: n0('promoPrice'), promoCost: n0('promoCost'), promoStart: sval('promoStart'), promoEnd: sval('promoEnd'),
@@ -2814,7 +2905,7 @@
       shelfNo: sval('shelfNo'), palletBase: n0('palletBase'), palletLayer: n0('palletLayer'), palletQty: n0('palletQty'),
       wholesaleMinQty: n0('wholesaleMinQty'), description: sval('description'),
       source: detail ? (detail.source || '手工新增') : '手工新增',
-      prices: { member, wholesale: n0('price_wholesale') },
+      prices: { member, wholesale, ship: n0('shipPrice') },
       barcodes, units, specs,
       images: formImages.map((im) => (im.id ? { id: im.id, url: im.url, isMain: !!im.isMain } : { filename: im.filename, data: im.data, isMain: !!im.isMain })),
     };
