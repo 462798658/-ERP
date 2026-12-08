@@ -94,6 +94,12 @@ CREATE TABLE IF NOT EXISTS sys_area (
   created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_area_code ON sys_area(area_code);
+CREATE TABLE IF NOT EXISTS sys_category (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, parent_id INTEGER NOT NULL DEFAULT 0,
+  category_code TEXT NOT NULL, category_name TEXT NOT NULL, status INTEGER DEFAULT 1,
+  remark TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_category_code ON sys_category(category_code);
 CREATE TABLE IF NOT EXISTS sys_user (
   id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id INTEGER NOT NULL, store_id INTEGER DEFAULT 0,
   username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, real_name TEXT DEFAULT '',
@@ -219,6 +225,7 @@ def init():
         _ensure_store_columns(conn)
         _apply_tenant_seed(conn)
         ensure_default_area(conn)
+        ensure_default_category(conn)
         p2 = connect(PLATFORM_DB)
         tid_row = p2.execute("SELECT id FROM sys_tenant WHERE tenant_no=?", (tno,)).fetchone()
         p2.close()
@@ -887,6 +894,187 @@ def import_areas(tenant_no, parent_id, text):
                 skipped += 1
                 continue
             conn.execute("INSERT INTO sys_area(parent_id,area_code,area_name,remark) VALUES(?,?,?,?)",
+                         (int(parent_id or 0), code, name, remark))
+            created += 1
+        conn.commit()
+        return {"created": created, "skipped": skipped, "errors": errors}
+    finally:
+        conn.close()
+
+
+# ===== 商品分类管理 =====
+def ensure_default_category(conn):
+    if conn.execute("SELECT COUNT(*) c FROM sys_category").fetchone()["c"] == 0:
+        conn.execute("INSERT INTO sys_category(parent_id,category_code,category_name,status,remark) VALUES(0,'DEFAULT','默认分类',1,'系统初始化创建')")
+
+
+def _check_category_parent(conn, parent_id, exclude_id=0):
+    parent_id = int(parent_id or 0)
+    if parent_id == 0:
+        return
+    if not conn.execute("SELECT 1 FROM sys_category WHERE id=?", (parent_id,)).fetchone():
+        raise ValueError("上级分类不存在")
+    cursor, seen = parent_id, set()
+    while cursor and cursor not in seen:
+        if cursor == exclude_id:
+            raise ValueError("上级分类不能是自身或下级分类")
+        seen.add(cursor)
+        row = conn.execute("SELECT parent_id FROM sys_category WHERE id=?", (cursor,)).fetchone()
+        cursor = row["parent_id"] if row else 0
+
+
+def list_categories(tenant_no):
+    conn = connect(tenant_db_path(tenant_no))
+    rows = [dict(r) for r in conn.execute(
+        "SELECT id,parent_id,category_code,category_name,status,remark FROM sys_category ORDER BY category_code")]
+    conn.close()
+    return rows
+
+
+def create_category(tenant_no, parent_id, code, name, status=1, remark=""):
+    code, name = (code or "").strip().upper(), (name or "").strip()
+    if not code or not name:
+        raise ValueError("分类编码和分类名称不能为空")
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        _check_category_parent(conn, parent_id)
+        if conn.execute("SELECT 1 FROM sys_category WHERE category_code=?", (code,)).fetchone():
+            raise ValueError(f"分类编码 {code} 已存在")
+        cur = conn.execute("INSERT INTO sys_category(parent_id,category_code,category_name,status,remark) VALUES(?,?,?,?,?)",
+                           (int(parent_id or 0), code, name, 1 if int(status or 0) == 1 else 0, (remark or "").strip()))
+        conn.commit()
+        row = conn.execute("SELECT id,parent_id,category_code,category_name,status,remark FROM sys_category WHERE id=?", (cur.lastrowid,)).fetchone()
+        return dict(row)
+    finally:
+        conn.close()
+
+
+def update_category(tenant_no, category_id, parent_id, code, name, status=1, remark=""):
+    code, name = (code or "").strip().upper(), (name or "").strip()
+    if not code or not name:
+        raise ValueError("分类编码和分类名称不能为空")
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        if not conn.execute("SELECT 1 FROM sys_category WHERE id=?", (category_id,)).fetchone():
+            raise ValueError("分类不存在")
+        _check_category_parent(conn, parent_id, exclude_id=category_id)
+        if conn.execute("SELECT 1 FROM sys_category WHERE category_code=? AND id<>?", (code, category_id)).fetchone():
+            raise ValueError(f"分类编码 {code} 已存在")
+        conn.execute("UPDATE sys_category SET parent_id=?,category_code=?,category_name=?,status=?,remark=? WHERE id=?",
+                     (int(parent_id or 0), code, name, 1 if int(status or 0) == 1 else 0, (remark or "").strip(), category_id))
+        conn.commit()
+        row = conn.execute("SELECT id,parent_id,category_code,category_name,status,remark FROM sys_category WHERE id=?", (category_id,)).fetchone()
+        return dict(row)
+    finally:
+        conn.close()
+
+
+def delete_category(tenant_no, category_id):
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        row = conn.execute("SELECT category_code,category_name FROM sys_category WHERE id=?", (category_id,)).fetchone()
+        if not row:
+            raise ValueError("分类不存在")
+        if row["category_code"] == "DEFAULT":
+            raise ValueError("默认分类不可删除")
+        if conn.execute("SELECT COUNT(*) c FROM sys_category WHERE parent_id=?", (category_id,)).fetchone()["c"]:
+            raise ValueError("该分类存在下级分类，请先删除下级分类")
+        products = conn.execute("SELECT COUNT(*) c FROM biz_product WHERE category=?", (row["category_name"],)).fetchone()["c"]
+        if products:
+            raise ValueError(f"该分类下有 {products} 个商品，无法删除")
+        conn.execute("DELETE FROM sys_category WHERE id=?", (category_id,))
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+
+
+def batch_delete_categories(tenant_no, ids):
+    ids = sorted({int(i) for i in (ids or [])})
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        errors = []
+        id_set = set(ids)
+        for cid in ids:
+            row = conn.execute("SELECT category_code,category_name FROM sys_category WHERE id=?", (cid,)).fetchone()
+            if not row:
+                errors.append(f"[#{cid}]：分类不存在")
+                continue
+            label = f"[{row['category_code']}]{row['category_name']}"
+            if row["category_code"] == "DEFAULT":
+                errors.append(f"{label}：默认分类不可删除")
+                continue
+            children = [r["id"] for r in conn.execute("SELECT id FROM sys_category WHERE parent_id=?", (cid,))]
+            if any(ch not in id_set for ch in children):
+                errors.append(f"{label}：该分类存在下级分类")
+                continue
+            products = conn.execute("SELECT COUNT(*) c FROM biz_product WHERE category=?", (row["category_name"],)).fetchone()["c"]
+            if products:
+                errors.append(f"{label}：该分类下有 {products} 个商品，无法删除")
+        if errors:
+            shown = "；".join(errors[:3])
+            if len(errors) > 3:
+                shown += " 等"
+            raise ValueError(shown)
+        if ids:
+            placeholders = ",".join("?" * len(ids))
+            conn.execute(f"DELETE FROM sys_category WHERE id IN ({placeholders})", ids)
+            conn.commit()
+        return {"deleted": len(ids)}
+    finally:
+        conn.close()
+
+
+def set_category_status(tenant_no, category_id, status):
+    status = int(status)
+    if status not in (0, 1):
+        raise ValueError("状态值不合法")
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        if not conn.execute("SELECT 1 FROM sys_category WHERE id=?", (category_id,)).fetchone():
+            raise ValueError("分类不存在")
+        if status == 0:
+            rows = conn.execute("""WITH RECURSIVE sub(id) AS (
+                SELECT id FROM sys_category WHERE id=?
+                UNION ALL SELECT c.id FROM sys_category c JOIN sub s ON c.parent_id=s.id)
+                SELECT id FROM sub""", (category_id,)).fetchall()
+            target_ids = [r["id"] for r in rows]
+            placeholders = ",".join("?" * len(target_ids))
+            conn.execute(f"UPDATE sys_category SET status=0 WHERE id IN ({placeholders})", target_ids)
+            conn.commit()
+            return {"updated": len(target_ids), "status": 0}
+        conn.execute("UPDATE sys_category SET status=1 WHERE id=?", (category_id,))
+        conn.commit()
+        return {"updated": 1, "status": 1}
+    finally:
+        conn.close()
+
+
+def import_categories(tenant_no, parent_id, text):
+    lines = [ln.strip() for ln in (text or "").replace("；", "\n").splitlines() if ln.strip()]
+    if not lines:
+        raise ValueError("导入内容为空")
+    conn = connect(tenant_db_path(tenant_no))
+    created = skipped = 0
+    errors = []
+    try:
+        _check_category_parent(conn, parent_id)
+        for idx, line in enumerate(lines, 1):
+            if line.startswith("#"):
+                continue
+            parts = [p.strip() for p in re.split(r"[,，\t]", line)]
+            if parts[0] in ("分类编码", "编码"):
+                continue
+            code = parts[0].upper()
+            name = parts[1] if len(parts) > 1 else ""
+            remark = parts[2] if len(parts) > 2 else ""
+            if not code or not name:
+                errors.append(f"第 {idx} 行：编码或名称为空")
+                continue
+            if conn.execute("SELECT 1 FROM sys_category WHERE category_code=?", (code,)).fetchone():
+                skipped += 1
+                continue
+            conn.execute("INSERT INTO sys_category(parent_id,category_code,category_name,status,remark) VALUES(?,?,?,1,?)",
                          (int(parent_id or 0), code, name, remark))
             created += 1
         conn.commit()

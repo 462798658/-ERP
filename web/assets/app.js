@@ -462,6 +462,7 @@
     if (path === '/store/pos') return renderPos(menu);
     if (path === '/basedata/store' || path === '/basedata/store/list') return renderStorePage(menu);
     if (path === '/basedata/store/area') return renderAreaPage(menu);
+    if (path === '/basedata/product/category') return renderCategoryPage(menu);
     return renderPlaceholder(menu);
   }
 
@@ -768,6 +769,9 @@
   };
   const areaView = {
     selected: 0, sortKey: 'code', sortDir: 'asc', collapsed: new Set(), areas: [],
+  };
+  const categoryView = {
+    selected: 0, sortKey: 'code', sortDir: 'asc', collapsed: new Set(), categories: [], selectedIds: new Set(),
   };
 
   function storeTypeOf(n) { return STORE_TYPES.find((t) => t.n === Number(n)) || { label: '未知', code: '?' }; }
@@ -1446,6 +1450,359 @@
         close(); toast(`导入完成：新增 ${result.created} 条，跳过 ${result.skipped} 条`);
         if (result.errors && result.errors.length) result.errors.slice(0, 3).forEach((err) => toast(err, 'error'));
         await loadAreas();
+      } catch (err) {
+        errBox.textContent = err.message; errBox.classList.add('show'); btn.disabled = false;
+      }
+    });
+  }
+
+  /* === 商品分类 === */
+  function categoryBtn(suffix) {
+    return (state.buttonByPage.get('basedata:product:category') || []).some((b) => b.code === `basedata:product:category:${suffix}`);
+  }
+
+  function categoryChildren(parentId, list = categoryView.categories) {
+    return list.filter((a) => Number(a.parent_id) === Number(parentId))
+      .sort((a, b) => String(a.category_code).localeCompare(String(b.category_code)));
+  }
+  function categorySubtree(selectedId, list = categoryView.categories) {
+    if (!selectedId) return list.slice();
+    const out = [];
+    const walk = (id) => {
+      const node = list.find((a) => a.id === id);
+      if (node) out.push(node);
+      categoryChildren(id, list).forEach((c) => walk(c.id));
+    };
+    walk(selectedId);
+    return out;
+  }
+  function categoryDescendants(id, list = categoryView.categories) {
+    const out = [];
+    const walk = (pid) => categoryChildren(pid, list).forEach((c) => { out.push(c); walk(c.id); });
+    walk(id);
+    return out;
+  }
+  function categoryHasChildren(id) {
+    return categoryView.categories.some((a) => Number(a.parent_id) === Number(id));
+  }
+
+  async function renderCategoryPage(menu) {
+    const content = document.getElementById('content');
+    const canDel = categoryBtn('delete');
+    content.innerHTML = `
+      <div class="page">
+        <div class="page-head">
+          <div><div class="eyebrow">${esc(menu.group_name)}</div><h1>商品分类</h1>
+            <p>维护商品分类层级，支持无限多级；左侧分类树浏览，点击节点筛选右侧数据。</p></div>
+          <div class="head-actions">
+            ${canDel ? `<button class="btn btn-secondary" id="categoryBatchDelete" disabled>批量删除(0)</button>` : ''}
+            ${categoryBtn('import') ? `<button class="btn btn-secondary" id="categoryImport">${icon('archive')}批量导入</button>` : ''}
+            ${categoryBtn('add') ? `<button class="btn btn-primary" id="categoryAdd">${icon('plus')}新增分类</button>` : ''}
+          </div>
+        </div>
+        <div class="store-layout">
+          <aside class="panel store-tree">
+            <div class="panel-head"><h3>分类树</h3><span class="sub" id="categoryTreeCount"></span></div>
+            <div class="store-tree-body" id="categoryTree"><div class="loading-block"><div class="spinner"></div>正在加载…</div></div>
+          </aside>
+          <section class="panel store-list">
+            <div class="panel-head"><h3 id="categoryListTitle">全部分类</h3><span class="sub" id="categoryListSub"></span></div>
+            <div id="categoryTableWrap"><div class="loading-block"><div class="spinner"></div>正在加载分类…</div></div>
+          </section>
+        </div>
+      </div>`;
+    document.getElementById('categoryAdd')?.addEventListener('click', () => openCategoryForm(null));
+    document.getElementById('categoryImport')?.addEventListener('click', openCategoryImport);
+    document.getElementById('categoryBatchDelete')?.addEventListener('click', batchDeleteCategories);
+    await loadCategories();
+  }
+
+  async function loadCategories() {
+    try {
+      const d = await api('/api/basedata/categories');
+      categoryView.categories = d.categories || [];
+      const ids = new Set(categoryView.categories.map((c) => c.id));
+      if (categoryView.selected && !ids.has(categoryView.selected)) categoryView.selected = 0;
+      categoryView.selectedIds.clear();
+      renderCategoryTree();
+      renderCategoryTable();
+    } catch (err) {
+      const tree = document.getElementById('categoryTree');
+      if (tree) tree.innerHTML = `<div class="loading-block" style="color:var(--red)">${esc(err.message)}</div>`;
+    }
+  }
+
+  function categoryTreeNodeHTML(c, depth) {
+    const kids = categoryChildren(c.id);
+    const collapsed = categoryView.collapsed.has(c.id);
+    const isOff = Number(c.status) === 0;
+    return `<div class="area-node">
+      <div class="area-node-row ${categoryView.selected === c.id ? 'active' : ''} ${isOff ? 'is-off' : ''}" data-category-id="${c.id}" style="padding-left:${10 + depth * 16}px">
+        ${kids.length ? `<button type="button" class="tree-caret ${collapsed ? '' : 'open'}" data-toggle="${c.id}">${icon('chevron')}</button>` : '<span class="tree-caret placeholder"></span>'}
+        <span class="tree-label">[${esc(c.category_code)}]${esc(c.category_name)}${isOff ? '<span class="tree-tag">已停用</span>' : ''}</span>
+        <span class="tree-count">${categorySubtree(c.id).length}</span>
+      </div>
+      ${kids.length && !collapsed ? `<div class="area-node-children">${kids.map((k) => categoryTreeNodeHTML(k, depth + 1)).join('')}</div>` : ''}
+    </div>`;
+  }
+
+  function renderCategoryTree() {
+    const tree = document.getElementById('categoryTree');
+    if (!tree) return;
+    const count = document.getElementById('categoryTreeCount');
+    if (count) count.textContent = `共 ${categoryView.categories.length} 个分类`;
+    tree.innerHTML = `<div class="area-node">
+      <div class="area-node-row ${categoryView.selected === 0 ? 'active' : ''}" data-category-id="0" style="padding-left:10px">
+        <span class="tree-caret placeholder"></span><span class="tree-label">全部分类</span><span class="tree-count">${categoryView.categories.length}</span>
+      </div>
+      <div class="area-node-children">${categoryChildren(0).map((k) => categoryTreeNodeHTML(k, 1)).join('')}</div>
+    </div>`;
+    tree.onclick = (e) => {
+      const caret = e.target.closest('[data-toggle]');
+      if (caret) {
+        const id = Number(caret.dataset.toggle);
+        categoryView.collapsed.has(id) ? categoryView.collapsed.delete(id) : categoryView.collapsed.add(id);
+        renderCategoryTree();
+        return;
+      }
+      const row = e.target.closest('[data-category-id]');
+      if (row) {
+        categoryView.selected = Number(row.dataset.categoryId);
+        categoryView.selectedIds.clear();
+        renderCategoryTree();
+        renderCategoryTable();
+      }
+    };
+  }
+
+  function syncCategorySelection() {
+    const btn = document.getElementById('categoryBatchDelete');
+    if (btn) {
+      const n = categoryView.selectedIds.size;
+      btn.textContent = `批量删除(${n})`;
+      btn.disabled = n === 0;
+    }
+    const wrap = document.getElementById('categoryTableWrap');
+    const all = wrap?.querySelector('#categoryPickAll');
+    if (all) {
+      const boxes = [...wrap.querySelectorAll('[data-pick]')].filter((b) => !b.disabled);
+      const checked = boxes.filter((b) => b.checked).length;
+      all.checked = boxes.length > 0 && checked === boxes.length;
+      all.indeterminate = checked > 0 && checked < boxes.length;
+      all.disabled = boxes.length === 0;
+    }
+  }
+
+  function renderCategoryTable() {
+    const wrap = document.getElementById('categoryTableWrap');
+    if (!wrap) return;
+    const rows = categoryView.selected
+      ? categorySubtree(categoryView.selected).slice()
+      : categoryView.categories.slice();
+    const dir = categoryView.sortDir === 'asc' ? 1 : -1;
+    const key = categoryView.sortKey;
+    rows.sort((a, b) => {
+      if (key === 'name') return String(a.category_name).localeCompare(String(b.category_name), 'zh-CN') * dir;
+      if (key === 'status') return (Number(a.status) - Number(b.status)) * dir;
+      return String(a.category_code).localeCompare(String(b.category_code), 'zh-CN') * dir;
+    });
+    const node = categoryView.categories.find((c) => c.id === categoryView.selected);
+    const title = document.getElementById('categoryListTitle');
+    const sub = document.getElementById('categoryListSub');
+    if (title) title.textContent = node ? `[${node.category_code}]${node.category_name}` : '全部分类';
+    if (sub) sub.textContent = `共 ${rows.length} 条 · 按${key === 'name' ? '分类名称' : key === 'status' ? '状态' : '分类编码'}${dir === 1 ? '正序' : '倒序'}`;
+    const arrow = (k) => (categoryView.sortKey === k ? (categoryView.sortDir === 'asc' ? ' ↑' : ' ↓') : '');
+    const canEdit = categoryBtn('edit');
+    const canToggle = categoryBtn('toggle');
+    const canDel = categoryBtn('delete');
+    const showOps = canEdit || canToggle || canDel;
+    wrap.innerHTML = `<div class="table-wrap"><table class="data">
+      <thead><tr><th class="col-pick"><input type="checkbox" id="categoryPickAll"></th>
+        <th style="width:56px">序号</th>
+        <th class="sortable" data-sort="code">分类编码${arrow('code')}</th>
+        <th class="sortable" data-sort="name">分类名称${arrow('name')}</th>
+        <th class="sortable" data-sort="status">状态${arrow('status')}</th>
+        <th>备注</th>${showOps ? '<th class="t-right">操作</th>' : ''}</tr></thead>
+      <tbody>${rows.length ? rows.map((c, i) => {
+        const isDefault = c.category_code === 'DEFAULT';
+        const hasKids = categoryHasChildren(c.id);
+        const disabled = isDefault || hasKids;
+        const ops = [
+          canEdit ? `<button class="btn-link" data-cat-edit="${c.id}">编辑</button>` : '',
+          canToggle ? `<button class="btn-link" data-cat-toggle="${c.id}">${Number(c.status) === 0 ? '启用' : '停用'}</button>` : '',
+          canDel && !isDefault ? `<button class="btn-link danger" data-cat-del="${c.id}">删除</button>` : '',
+        ].filter(Boolean).join('');
+        return `<tr>
+          <td class="col-pick"><input type="checkbox" data-pick="${c.id}" ${categoryView.selectedIds.has(c.id) ? 'checked' : ''} ${disabled ? 'disabled' : ''}${disabled ? ` title="${isDefault ? '默认分类不可删除' : '存在下级分类，不可批量删除'}"` : ''}></td>
+          <td class="t-num">${i + 1}</td>
+          <td class="t-strong">${esc(c.category_code)}</td>
+          <td class="t-link">${esc(c.category_name)}</td>
+          <td>${Number(c.status) === 0 ? '<span class="type-badge gray">停用</span>' : '<span class="type-badge green">启用</span>'}</td>
+          <td>${esc(c.remark || '-')}</td>
+          ${showOps ? `<td class="t-right row-ops">${ops}</td>` : ''}
+        </tr>`;
+      }).join('') : `<tr><td colspan="${showOps ? 7 : 6}"><div class="pos-cart-empty">当前范围暂无分类</div></td></tr>`}</tbody>
+    </table></div>`;
+    wrap.querySelectorAll('[data-sort]').forEach((th) => th.addEventListener('click', () => {
+      const k = th.dataset.sort;
+      if (categoryView.sortKey === k) categoryView.sortDir = categoryView.sortDir === 'asc' ? 'desc' : 'asc';
+      else { categoryView.sortKey = k; categoryView.sortDir = 'asc'; }
+      renderCategoryTable();
+    }));
+    wrap.querySelectorAll('[data-pick]').forEach((box) => box.addEventListener('change', () => {
+      const id = Number(box.dataset.pick);
+      if (box.checked) categoryView.selectedIds.add(id); else categoryView.selectedIds.delete(id);
+      syncCategorySelection();
+    }));
+    const all = wrap.querySelector('#categoryPickAll');
+    all?.addEventListener('change', () => {
+      const boxes = [...wrap.querySelectorAll('[data-pick]')].filter((b) => !b.disabled);
+      boxes.forEach((b) => {
+        b.checked = all.checked;
+        const id = Number(b.dataset.pick);
+        if (all.checked) categoryView.selectedIds.add(id); else categoryView.selectedIds.delete(id);
+      });
+      syncCategorySelection();
+    });
+    wrap.querySelectorAll('[data-cat-edit]').forEach((b) => b.addEventListener('click', () => openCategoryForm(Number(b.dataset.catEdit))));
+    wrap.querySelectorAll('[data-cat-toggle]').forEach((b) => b.addEventListener('click', () => toggleCategory(Number(b.dataset.catToggle))));
+    wrap.querySelectorAll('[data-cat-del]').forEach((b) => b.addEventListener('click', () => deleteCategory(Number(b.dataset.catDel))));
+    syncCategorySelection();
+  }
+
+  function openCategoryForm(categoryId, presetParentId) {
+    const s = categoryId ? categoryView.categories.find((x) => x.id === categoryId) : null;
+    const parentId = s ? s.parent_id : (presetParentId != null ? presetParentId : (categoryView.selected || 0));
+    const blocked = s ? new Set([s.id, ...categoryDescendants(s.id).map((x) => x.id)]) : new Set();
+    const opts = ['<option value="0">全部分类（顶级）</option>'];
+    const walk = (pid, depth) => categoryChildren(pid).forEach((c) => {
+      if (blocked.has(c.id)) return;
+      opts.push(`<option value="${c.id}" ${Number(parentId) === c.id ? 'selected' : ''}>${'　'.repeat(depth)}[${esc(c.category_code)}]${esc(c.category_name)}</option>`);
+      walk(c.id, depth + 1);
+    });
+    walk(0, 0);
+    const { mask, close } = openModal(`
+      <div class="modal-head"><h3>${s ? '编辑分类' : '新增分类'}</h3><button type="button" class="modal-x" data-close>×</button></div>
+      <form id="categoryForm" autocomplete="off">
+        <div class="modal-body">
+          <div class="form-error" id="categoryFormError"></div>
+          <div class="field"><label>上级分类</label><select class="input" name="parentId">${opts.join('')}</select></div>
+          <div class="form-grid-2">
+            <div class="field"><label>分类编码</label><input class="input" name="categoryCode" placeholder="如 FOOD" required value="${s ? esc(s.category_code) : ''}"></div>
+            <div class="field"><label>分类名称</label><input class="input" name="categoryName" required value="${s ? esc(s.category_name) : ''}"></div>
+          </div>
+          <div class="field"><label>状态</label><select class="input" name="status">
+            <option value="1" ${!s || Number(s.status) === 1 ? 'selected' : ''}>启用</option>
+            <option value="0" ${s && Number(s.status) === 0 ? 'selected' : ''}>停用</option>
+          </select></div>
+          <div class="field"><label>备注</label><input class="input" name="remark" value="${s ? esc(s.remark || '') : ''}"></div>
+        </div>
+        <div class="modal-foot"><button type="button" class="btn btn-secondary" data-close>取消</button>
+          <button type="submit" class="btn btn-primary">${s ? '保存' : '创建'}</button></div>
+      </form>`);
+    const form = mask.querySelector('#categoryForm');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const payload = {
+        parentId: Number(fd.get('parentId') || 0),
+        categoryCode: String(fd.get('categoryCode') || '').trim(),
+        categoryName: String(fd.get('categoryName') || '').trim(),
+        status: Number(fd.get('status') || 1),
+        remark: String(fd.get('remark') || '').trim(),
+      };
+      const errBox = mask.querySelector('#categoryFormError');
+      const btn = form.querySelector('button[type="submit"]');
+      btn.disabled = true; errBox.classList.remove('show');
+      try {
+        if (s) await api(`/api/basedata/categories/${s.id}`, { method: 'PUT', body: JSON.stringify(payload) });
+        else await api('/api/basedata/categories', { method: 'POST', body: JSON.stringify(payload) });
+        close(); toast(s ? '分类已更新' : '分类已创建'); await loadCategories();
+      } catch (err) {
+        errBox.textContent = err.message; errBox.classList.add('show'); btn.disabled = false;
+      }
+    });
+  }
+
+  async function deleteCategory(id) {
+    const c = categoryView.categories.find((x) => x.id === id);
+    if (!c) return;
+    if (c.category_code === 'DEFAULT') { toast('默认分类不可删除', 'error'); return; }
+    if (!window.confirm(`确认删除分类「[${c.category_code}]${c.category_name}」？存在下级分类或分类下有商品时无法删除。`)) return;
+    try {
+      await api(`/api/basedata/categories/${id}`, { method: 'DELETE' });
+      toast('分类已删除');
+      if (categoryView.selected === id) categoryView.selected = c.parent_id || 0;
+      await loadCategories();
+    } catch (err) { toast(err.message, 'error'); }
+  }
+
+  async function toggleCategory(id) {
+    const c = categoryView.categories.find((x) => x.id === id);
+    if (!c) return;
+    const next = Number(c.status) === 0 ? 1 : 0;
+    if (next === 0 && !window.confirm(`停用后其全部下级分类将一并停用，确认停用「[${c.category_code}]${c.category_name}」？`)) return;
+    try {
+      const result = await api(`/api/basedata/categories/${id}/status`, { method: 'PUT', body: JSON.stringify({ status: next }) });
+      toast(next === 0 ? `已停用 ${Number(result.updated) || 1} 个分类` : '已启用');
+      await loadCategories();
+    } catch (err) { toast(err.message, 'error'); }
+  }
+
+  async function batchDeleteCategories() {
+    const ids = [...categoryView.selectedIds];
+    if (!ids.length) return;
+    if (!window.confirm(`确认删除选中的 ${ids.length} 个分类？任一项不可删除时本次将整体不执行。`)) return;
+    try {
+      await api('/api/basedata/categories/batch-delete', { method: 'POST', body: JSON.stringify({ ids }) });
+      toast(`已删除 ${ids.length} 条`);
+      categoryView.selectedIds.clear();
+      await loadCategories();
+    } catch (err) { toast(err.message, 'error'); }
+  }
+
+  function downloadCategoryTemplate() {
+    const csv = '\uFEFF分类编码,分类名称,备注\nFOOD,食品,常温食品\nDRINK,饮料,\n';
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = '分类导入模板.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  function openCategoryImport() {
+    const parent = categoryView.categories.find((c) => c.id === categoryView.selected);
+    const { mask, close } = openModal(`
+      <div class="modal-head"><h3>批量导入分类</h3><button type="button" class="modal-x" data-close>×</button></div>
+      <form id="categoryImportForm" autocomplete="off">
+        <div class="modal-body">
+          <div class="form-error" id="categoryImportError"></div>
+          <div class="field"><label>导入到：${parent ? `[${esc(parent.category_code)}]${esc(parent.category_name)}` : '全部分类（顶级）'}</label>
+            <textarea class="input" name="text" rows="8" placeholder="分类编码,分类名称,备注&#10;例如：FOOD,食品,常温食品&#10;DRINK,饮料,"></textarea>
+            <div class="hint">每行一条；支持逗号 / 中文逗号 / 制表符；备注可省略；重复编码自动跳过。</div>
+            <div class="hint"><button type="button" class="btn-link" id="categoryTplDownload">下载 CSV 模板</button></div>
+          </div>
+        </div>
+        <div class="modal-foot"><button type="button" class="btn btn-secondary" data-close>取消</button>
+          <button type="submit" class="btn btn-primary">开始导入</button></div>
+      </form>`);
+    mask.querySelector('#categoryTplDownload')?.addEventListener('click', downloadCategoryTemplate);
+    const form = mask.querySelector('#categoryImportForm');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const errBox = mask.querySelector('#categoryImportError');
+      const btn = form.querySelector('button[type="submit"]');
+      btn.disabled = true; errBox.classList.remove('show');
+      try {
+        const result = await api('/api/basedata/categories/import', {
+          method: 'POST',
+          body: JSON.stringify({ parentId: categoryView.selected || 0, text: fd.get('text') }),
+        });
+        close(); toast(`导入完成：新增 ${result.created} 条，跳过 ${result.skipped} 条`);
+        if (result.errors && result.errors.length) result.errors.slice(0, 3).forEach((err) => toast(err, 'error'));
+        await loadCategories();
       } catch (err) {
         errBox.textContent = err.message; errBox.classList.add('show'); btn.disabled = false;
       }

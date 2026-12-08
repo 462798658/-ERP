@@ -2684,6 +2684,38 @@
       ]
     },
     {
+      "name": "编辑分类",
+      "code": "basedata:product:category:edit",
+      "page_code": "basedata:product:category",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "删除分类",
+      "code": "basedata:product:category:delete",
+      "page_code": "basedata:product:category",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "批量导入分类",
+      "code": "basedata:product:category:import",
+      "page_code": "basedata:product:category",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "停用/启用分类",
+      "code": "basedata:product:category:toggle",
+      "page_code": "basedata:product:category",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
       "name": "新增门店",
       "code": "basedata:store:list:add",
       "page_code": "basedata:store:list",

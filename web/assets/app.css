@@ -387,6 +387,10 @@ table.data tbody tr:hover { background: #fafbff; }
 .tree-caret.placeholder { visibility: hidden; }
 .tree-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tree-count { margin-left: auto; font-size: 10.5px; color: #98a2b3; background: #f2f4f7; border-radius: 10px; padding: 1px 6px; flex: 0 0 auto; }
+.tree-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; background: #f1f5f9; color: #64748b; font-size: 11px; font-weight: 500; line-height: 1.6; }
+.store-tree-body .area-node-row.is-off .tree-label { color: #98a2b3; }
+.col-pick { width: 40px; }
+.col-pick input[type="checkbox"], table.data input[type="checkbox"] { vertical-align: middle; accent-color: var(--primary); }
 .view-switch { gap: 0; }
 .view-switch .tab { border: 0; background: transparent; font-size: 13px; color: #64748b; padding: 4px 10px; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; font-weight: 500; }
 .view-switch .tab:hover { background: #f1f5f9; }

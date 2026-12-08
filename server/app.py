@@ -273,6 +273,109 @@ def handle(method, path, query, body, headers, ip):
         db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""), "AREA_DELETED", f"区域 #{area_id}", ip)
         return 200, {"ok": True, "id": area_id}
 
+    # ===== 商品分类管理 =====
+    if path == "/api/basedata/categories" and method == "GET":
+        payload, tenant = tenant_ctx(headers)
+        if not db.role_menu_access(tenant["tenant_no"], payload["role"], "basedata:product:category"):
+            raise ApiError(403, "当前角色无商品分类菜单权限")
+        return 200, {"categories": db.list_categories(tenant["tenant_no"])}
+
+    if path == "/api/basedata/categories" and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:category"):
+            raise ApiError(403, "当前角色无商品分类菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:category:add"):
+            raise ApiError(403, "按钮权限校验未通过：无新增分类权限")
+        data = json_body(body)
+        try:
+            category = db.create_category(tenant_no, data.get("parentId") or 0, data.get("categoryCode"),
+                                          data.get("categoryName"), data.get("status", 1), data.get("remark", ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""), "CATEGORY_CREATED",
+               f"[{category['category_code']}]{category['category_name']}", ip)
+        return 200, {"category": category}
+
+    if path == "/api/basedata/categories/import" and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:category"):
+            raise ApiError(403, "当前角色无商品分类菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:category:import"):
+            raise ApiError(403, "按钮权限校验未通过：无批量导入分类权限")
+        data = json_body(body)
+        try:
+            result = db.import_categories(tenant_no, data.get("parentId") or 0, data.get("text", ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""), "CATEGORY_IMPORTED",
+               f"新增 {result['created']} 跳过 {result['skipped']}", ip)
+        return 200, result
+
+    if path == "/api/basedata/categories/batch-delete" and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:category"):
+            raise ApiError(403, "当前角色无商品分类菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:category:delete"):
+            raise ApiError(403, "按钮权限校验未通过：无删除分类权限")
+        data = json_body(body)
+        try:
+            result = db.batch_delete_categories(tenant_no, data.get("ids") or [])
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""), "CATEGORY_BATCH_DELETED",
+               f"删除 {result['deleted']} 条", ip)
+        return 200, result
+
+    category_status_match = re.match(r"^/api/basedata/categories/(\d+)/status$", path)
+    if category_status_match and method == "PUT":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:category"):
+            raise ApiError(403, "当前角色无商品分类菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:category:toggle"):
+            raise ApiError(403, "按钮权限校验未通过：无停用/启用分类权限")
+        data = json_body(body)
+        category_id = int(category_status_match.group(1))
+        try:
+            result = db.set_category_status(tenant_no, category_id, data.get("status", 1))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""), "CATEGORY_STATUS_CHANGED",
+               f"分类 #{category_id} 状态 {result['status']}", ip)
+        return 200, result
+
+    category_match = re.match(r"^/api/basedata/categories/(\d+)$", path)
+    if category_match and method in ("PUT", "DELETE"):
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:category"):
+            raise ApiError(403, "当前角色无商品分类菜单权限")
+        category_id = int(category_match.group(1))
+        if method == "PUT":
+            if not db.role_has_button(tenant_no, payload["role"], "basedata:product:category:edit"):
+                raise ApiError(403, "按钮权限校验未通过：无编辑分类权限")
+            data = json_body(body)
+            try:
+                category = db.update_category(tenant_no, category_id, data.get("parentId") or 0, data.get("categoryCode"),
+                                              data.get("categoryName"), data.get("status", 1), data.get("remark", ""))
+            except ValueError as e:
+                raise ApiError(400, str(e))
+            db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""), "CATEGORY_UPDATED",
+                   f"[{category['category_code']}]{category['category_name']}", ip)
+            return 200, {"category": category}
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:category:delete"):
+            raise ApiError(403, "按钮权限校验未通过：无删除分类权限")
+        try:
+            db.delete_category(tenant_no, category_id)
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""), "CATEGORY_DELETED",
+               f"分类 #{category_id}", ip)
+        return 200, {"ok": True, "id": category_id}
+
     # ===== 门店管理 =====
     if path == "/api/basedata/stores" and method == "GET":
         payload, tenant = tenant_ctx(headers)
