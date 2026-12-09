@@ -2340,6 +2340,23 @@ def batch_update_products(tenant_no, payload, username=""):
         conn.close()
 
 
+def list_product_creators(tenant_no, keyword=""):
+    """返回当前租户商品档案中实际出现过的创建人，供查询弹窗选择。"""
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        kw = (keyword or "").strip()
+        where = "deleted=0 AND TRIM(COALESCE(creator,''))<>''"
+        args = []
+        if kw:
+            where += " AND creator LIKE ?"
+            args.append(f"%{kw}%")
+        rows = conn.execute(f"""SELECT DISTINCT creator FROM biz_product
+            WHERE {where} ORDER BY creator LIMIT 200""", args).fetchall()
+        return [r["creator"] for r in rows]
+    finally:
+        conn.close()
+
+
 def list_products(tenant_no, keyword="", category_id=0, status=None, audit_status=None,
                   page=1, page_size=20, sort="created_at", order="desc",
                   supplier_id=None, brand_id=None, product_type=None, pricing_mode=None,
@@ -2380,17 +2397,23 @@ def list_products(tenant_no, keyword="", category_id=0, status=None, audit_statu
             args.append(str(logistics_mode).upper())
         ids_text = (ids_text or "").strip()
         if ids_text:
-            try:
-                id_list = [int(x.strip()) for x in re.split(r"[\s,，]+", ids_text) if x.strip()]
-                if id_list:
-                    ph = ",".join("?" * len(id_list))
-                    where.append(f"p.id IN ({ph})")
-                    args.extend(id_list)
-            except ValueError:
-                pass
+            tokens = list(dict.fromkeys(x for x in re.split(r"[\s,，]+", ids_text) if x))
+            if len(tokens) > 200:
+                raise ValueError("批量查询最多支持 200 项")
+            id_list = [int(x) for x in tokens if re.fullmatch(r"\d+", x)]
+            placeholders = ",".join("?" * len(tokens))
+            clauses = [f"p.code IN ({placeholders})", f"p.barcode IN ({placeholders})"]
+            batch_args = [*tokens, *tokens]
+            if id_list:
+                id_placeholders = ",".join("?" * len(id_list))
+                clauses.insert(0, f"p.id IN ({id_placeholders})")
+                batch_args = [*id_list, *batch_args]
+            where.append(f"({' OR '.join(clauses)})")
+            args.extend(batch_args)
+        create_by = (create_by or "").strip()
         if create_by:
-            where.append("p.creator LIKE ?")
-            args.append(f"%{create_by}%")
+            where.append("p.creator=?")
+            args.append(create_by)
         where_sql = " AND ".join(where)
         total = conn.execute(f"SELECT COUNT(*) c FROM biz_product p WHERE {where_sql}", args).fetchone()["c"]
         sort_col = {"code": "p.code", "name": "p.name", "retail_price": "p.price",

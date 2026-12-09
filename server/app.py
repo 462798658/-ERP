@@ -406,6 +406,14 @@ def handle(method, path, query, body, headers, ip):
             raise ApiError(404, str(e))
         return 200, BinaryResponse(content, content_type, {"Cache-Control": "private, max-age=3600"})
 
+    if path == "/api/basedata/products/creators" and method == "GET":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:list"):
+            raise ApiError(403, "当前角色无商品资料菜单权限")
+        return 200, {"creators": db.list_product_creators(
+            tenant_no, keyword=(query.get("keyword", [""])[0] or "").strip())}
+
     if path == "/api/basedata/products" and method == "GET":
         payload, tenant = tenant_ctx(headers)
         tenant_no = tenant["tenant_no"]
@@ -420,6 +428,9 @@ def handle(method, path, query, body, headers, ip):
             page_size = int(query.get("pageSize", ["20"])[0] or 20)
         except ValueError:
             page, page_size = 1, 20
+        ids_text = (query.get("idsText", [""])[0] or "").strip()
+        if len([x for x in re.split(r"[\s,，]+", ids_text) if x]) > 200:
+            raise ApiError(400, "批量查询最多支持 200 项")
         return 200, db.list_products(
             tenant_no,
             keyword=(query.get("keyword", [""])[0] or "").strip(),
@@ -434,7 +445,7 @@ def handle(method, path, query, body, headers, ip):
             product_type=query.get("productType", [""])[0] or None,
             pricing_mode=query.get("pricingMode", [""])[0] or None,
             logistics_mode=query.get("logisticsMode", [""])[0] or None,
-            ids_text=query.get("idsText", [""])[0] or None,
+            ids_text=ids_text,
             create_by=query.get("createBy", [""])[0] or None,
         )
 

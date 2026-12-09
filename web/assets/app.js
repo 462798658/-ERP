@@ -1842,11 +1842,12 @@
   const productView = {
     selectedCategoryId: 0, keyword: '', status: '', auditStatus: '', page: 1, pageSize: 20,
     sort: 'created_at', order: 'desc', items: [], total: 0, collapsed: new Set(), categories: [],
+    suppliers: [], brands: [],
     tableSize: localStorage.getItem('productTableSize') || 'medium',
-    // v1.2 新增
     viewDim: 'category',
     filters: {
-      supplierId: 0, brandId: 0, productType: '', pricingMode: '', logisticsMode: '',
+      supplierId: null, supplierName: '', brandId: null, brandName: '',
+      productType: '', pricingMode: '', logisticsMode: '',
       idsText: '', createBy: '', moreOpen: false,
     },
   };
@@ -1869,8 +1870,8 @@
     if (productView.status !== '') params.set('status', String(productView.status));
     if (productView.auditStatus !== '') params.set('auditStatus', String(productView.auditStatus));
     const f = productView.filters;
-    if (f.supplierId) params.set('supplierId', String(f.supplierId));
-    if (f.brandId) params.set('brandId', String(f.brandId));
+    if (f.supplierId !== null && f.supplierId !== '') params.set('supplierId', String(f.supplierId));
+    if (f.brandId !== null && f.brandId !== '') params.set('brandId', String(f.brandId));
     if (f.productType) params.set('productType', f.productType);
     if (f.pricingMode) params.set('pricingMode', f.pricingMode);
     if (f.logisticsMode) params.set('logisticsMode', f.logisticsMode);
@@ -1883,6 +1884,45 @@
     params.set('sort', productView.sort);
     params.set('order', productView.order);
     return params;
+  }
+
+  function productPickerFilterHTML(kind, label, value) {
+    const inputId = { brand: 'productBrandFilter', supplier: 'productSupplierFilter', creator: 'productCreatorFilter' }[kind];
+    return `<div class="product-filter-item"><span>${label}</span><div class="product-picker-control">
+      <input class="input" id="${inputId}" readonly placeholder="点击选择" value="${esc(value || '')}" data-ppicker="${kind}">
+      <button type="button" class="btn btn-secondary btn-sm" data-ppicker="${kind}">选择</button>
+      <button type="button" class="btn btn-link btn-sm" data-pclear="${kind}" ${value ? '' : 'hidden'}>清除</button>
+    </div></div>`;
+  }
+
+  function productCategoryFilterOptions() {
+    const walk = (parentId, depth) => categoryChildren(parentId, productView.categories).flatMap((c) => [
+      `<option value="${c.id}" ${Number(productView.selectedCategoryId) === Number(c.id) ? 'selected' : ''}>${'　'.repeat(depth)}[${esc(c.category_code)}] ${esc(c.category_name)}</option>`,
+      ...walk(c.id, depth + 1),
+    ]);
+    return `<option value="0">全部分类</option>${walk(0, 0).join('')}`;
+  }
+
+  function syncProductAdvancedControls() {
+    const setValue = (id, value) => { const el = document.getElementById(id); if (el) el.value = value ?? ''; };
+    setValue('productStatusFilter', productView.status);
+    setValue('productAuditFilter', productView.auditStatus);
+    setValue('productPricingModeFilter', productView.filters.pricingMode);
+    setValue('productProductTypeFilter', productView.filters.productType);
+    setValue('productLogisticsModeFilter', productView.filters.logisticsMode);
+    setValue('productIdsTextFilter', productView.filters.idsText);
+    const category = document.getElementById('productCategoryFilter');
+    if (category) {
+      category.innerHTML = productCategoryFilterOptions();
+      category.value = String(productView.selectedCategoryId || 0);
+    }
+    [['supplier', 'productSupplierFilter', productView.filters.supplierName],
+      ['brand', 'productBrandFilter', productView.filters.brandName],
+      ['creator', 'productCreatorFilter', productView.filters.createBy]].forEach(([kind, id, value]) => {
+      setValue(id, value);
+      const clear = document.querySelector(`[data-pclear="${kind}"]`);
+      if (clear) clear.hidden = !value;
+    });
   }
 
   async function renderProductPage(menu) {
@@ -1905,28 +1945,48 @@
         </div>
         <div class="store-layout">
           <aside class="panel store-tree">
-            <div class="panel-head"><h3>商品分类</h3><span class="sub" id="productTreeCount"></span></div>
+            <div class="panel-head"><h3 id="productNavTitle">商品分类</h3><span class="sub" id="productTreeCount"></span></div>
+            <div class="product-view-switch" id="productViewSwitch">
+              <button type="button" data-pview="category" class="active">分类展示</button>
+              <button type="button" data-pview="supplier">货商展示</button>
+              <button type="button" data-pview="brand">品牌展示</button>
+            </div>
             <div class="store-tree-body" id="productTree"><div class="loading-block"><div class="spinner"></div>正在加载…</div></div>
           </aside>
           <section class="panel store-list">
-            <div class="product-filters">
-              <input class="input" id="productKeyword" placeholder="搜索商品名称 / 编码 / 条码" value="${esc(productView.keyword)}">
-              <select class="input" id="productStatusFilter">
-                <option value="">全部状态</option>
-                <option value="1" ${productView.status === '1' ? 'selected' : ''}>正常</option>
-                <option value="2" ${productView.status === '2' ? 'selected' : ''}>新品</option>
-                <option value="3" ${productView.status === '3' ? 'selected' : ''}>冻结</option>
-                <option value="4" ${productView.status === '4' ? 'selected' : ''}>停购</option>
-                <option value="0" ${productView.status === '0' ? 'selected' : ''}>停用</option>
-              </select>
-              <select class="input" id="productAuditFilter">
-                <option value="">全部审核</option>
-                <option value="0" ${productView.auditStatus === '0' ? 'selected' : ''}>待审核</option>
-                <option value="1" ${productView.auditStatus === '1' ? 'selected' : ''}>通过</option>
-                <option value="2" ${productView.auditStatus === '2' ? 'selected' : ''}>驳回</option>
-              </select>
+            <div class="product-filters product-filter-basic">
+              <input class="input" id="productKeyword" placeholder="条码 / 商品名称 / 拼音码" value="${esc(productView.keyword)}">
               <button class="btn btn-primary btn-sm" id="productSearchBtn">查询</button>
               <button class="btn btn-secondary btn-sm" id="productResetBtn">重置</button>
+              <button class="btn btn-secondary btn-sm" id="productMoreBtn">${productView.filters.moreOpen ? '收起' : '更多'}</button>
+            </div>
+            <div class="product-more-filters" id="productMoreFilters" ${productView.filters.moreOpen ? '' : 'hidden'}>
+              <div class="product-filter-grid">
+                <label class="product-filter-item"><span>商品状态</span><select class="input" id="productStatusFilter">
+                  <option value="">全部状态</option>
+                  ${PRODUCT_STATUS_META.map((m) => `<option value="${m.v}" ${String(m.v) === productView.status ? 'selected' : ''}>${m.text}</option>`).join('')}
+                </select></label>
+                <label class="product-filter-item"><span>商品分类</span><select class="input" id="productCategoryFilter"><option value="0">全部分类</option></select></label>
+                ${productPickerFilterHTML('brand', '品牌', productView.filters.brandName)}
+                ${productPickerFilterHTML('supplier', '主供应商', productView.filters.supplierName)}
+                <label class="product-filter-item"><span>计价方式</span><select class="input" id="productPricingModeFilter">
+                  ${[['', '全部计价方式'], ['NORMAL', '普通商品'], ['WEIGHT', '计重商品'], ['VALUE', '计价商品']].map(([v, t]) => `<option value="${v}" ${v === productView.filters.pricingMode ? 'selected' : ''}>${t}</option>`).join('')}
+                </select></label>
+                <label class="product-filter-item"><span>商品类型</span><select class="input" id="productProductTypeFilter">
+                  ${[['', '全部商品类型'], ['NORMAL', '普通商品'], ['SPLIT', '拆分商品'], ['ASSEMBLE', '组装商品'], ['AUTO_SPLIT', '自动拆分商品'], ['AUTO_ASSEMBLE', '自动组装商品'], ['PROMO_BUNDLE', '特价打包商品']].map(([v, t]) => `<option value="${v}" ${v === productView.filters.productType ? 'selected' : ''}>${t}</option>`).join('')}
+                </select></label>
+                <label class="product-filter-item"><span>物流模式</span><select class="input" id="productLogisticsModeFilter">
+                  ${[['', '全部物流模式'], ['CENTRAL', '统配'], ['DIRECT', '直配'], ['SELF', '自采'], ['CROSS', '越库']].map(([v, t]) => `<option value="${v}" ${v === productView.filters.logisticsMode ? 'selected' : ''}>${t}</option>`).join('')}
+                </select></label>
+                ${productPickerFilterHTML('creator', '创建人', productView.filters.createBy)}
+                <label class="product-filter-item"><span>审核状态</span><select class="input" id="productAuditFilter">
+                  <option value="">全部审核</option>
+                  ${PRODUCT_AUDIT_META.map((m) => `<option value="${m.v}" ${String(m.v) === productView.auditStatus ? 'selected' : ''}>${m.text}</option>`).join('')}
+                </select></label>
+              </div>
+              <label class="product-filter-item product-batch-filter"><span>批量查询 <small>商品 ID / 编码 / 条码，换行、空格或逗号分隔，最多 200 项</small></span>
+                <textarea class="input" id="productIdsTextFilter" rows="3" placeholder="例如：&#10;6901234567890&#10;P00001, P00002">${esc(productView.filters.idsText)}</textarea>
+              </label>
             </div>
             <div id="productTableWrap" class="table-size-${productView.tableSize}"><div class="loading-block"><div class="spinner"></div>正在加载商品…</div></div>
           </section>
@@ -1943,6 +2003,25 @@
       if (wrap) wrap.className = `table-size-${productView.tableSize}`;
     });
     const kw = document.getElementById('productKeyword');
+    const executeSearch = () => {
+      const idsText = document.getElementById('productIdsTextFilter')?.value.trim() || '';
+      const tokens = idsText ? idsText.split(/[\s,，]+/).filter(Boolean) : [];
+      if (tokens.length > 200) {
+        toast('批量查询最多支持 200 项', 'error');
+        return;
+      }
+      productView.keyword = kw?.value.trim() || '';
+      productView.status = document.getElementById('productStatusFilter')?.value ?? '';
+      productView.auditStatus = document.getElementById('productAuditFilter')?.value ?? '';
+      productView.selectedCategoryId = Number(document.getElementById('productCategoryFilter')?.value || 0);
+      productView.filters.pricingMode = document.getElementById('productPricingModeFilter')?.value || '';
+      productView.filters.productType = document.getElementById('productProductTypeFilter')?.value || '';
+      productView.filters.logisticsMode = document.getElementById('productLogisticsModeFilter')?.value || '';
+      productView.filters.idsText = [...new Set(tokens)].join('\n');
+      productView.page = 1;
+      renderProductNav();
+      loadProducts();
+    };
     let timer;
     kw?.addEventListener('input', () => {
       clearTimeout(timer);
@@ -1955,32 +2034,42 @@
     kw?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         clearTimeout(timer);
-        productView.keyword = kw.value;
-        productView.page = 1;
-        loadProducts();
+        executeSearch();
       }
     });
-    document.getElementById('productSearchBtn')?.addEventListener('click', () => {
-      productView.keyword = kw?.value || '';
-      productView.status = document.getElementById('productStatusFilter')?.value ?? '';
-      productView.auditStatus = document.getElementById('productAuditFilter')?.value ?? '';
-      productView.page = 1;
-      loadProducts();
+    document.getElementById('productSearchBtn')?.addEventListener('click', executeSearch);
+    document.getElementById('productMoreBtn')?.addEventListener('click', () => {
+      productView.filters.moreOpen = !productView.filters.moreOpen;
+      const more = document.getElementById('productMoreFilters');
+      if (more) more.hidden = !productView.filters.moreOpen;
+      document.getElementById('productMoreBtn').textContent = productView.filters.moreOpen ? '收起' : '更多';
     });
+    document.querySelectorAll('[data-pview]').forEach((btn) => btn.addEventListener('click', () => setProductView(btn.dataset.pview)));
+    document.querySelectorAll('[data-ppicker]').forEach((btn) => btn.addEventListener('click', () => openProductPicker(btn.dataset.ppicker)));
+    document.querySelectorAll('[data-pclear]').forEach((btn) => btn.addEventListener('click', () => {
+      const kind = btn.dataset.pclear;
+      if (kind === 'supplier') Object.assign(productView.filters, { supplierId: null, supplierName: '' });
+      if (kind === 'brand') Object.assign(productView.filters, { brandId: null, brandName: '' });
+      if (kind === 'creator') productView.filters.createBy = '';
+      syncProductAdvancedControls();
+      renderProductNav();
+    }));
     document.getElementById('productResetBtn')?.addEventListener('click', () => {
       productView.keyword = '';
       productView.status = '';
       productView.auditStatus = '';
       productView.selectedCategoryId = 0;
       productView.page = 1;
+      Object.assign(productView.filters, {
+        supplierId: null, supplierName: '', brandId: null, brandName: '',
+        productType: '', pricingMode: '', logisticsMode: '', idsText: '', createBy: '',
+      });
       if (kw) kw.value = '';
-      const sf = document.getElementById('productStatusFilter');
-      const af = document.getElementById('productAuditFilter');
-      if (sf) sf.value = '';
-      if (af) af.value = '';
-      renderProductTree();
+      syncProductAdvancedControls();
+      renderProductNav();
       loadProducts();
     });
+    syncProductAdvancedControls();
     await loadProductCategories();
   }
 
@@ -1991,7 +2080,8 @@
       if (productView.selectedCategoryId && !productView.categories.some((c) => c.id === productView.selectedCategoryId)) {
         productView.selectedCategoryId = 0;
       }
-      renderProductTree();
+      syncProductAdvancedControls();
+      renderProductNav();
       await loadProducts();
     } catch (err) {
       const tree = document.getElementById('productTree');
@@ -2014,34 +2104,173 @@
     </div>`;
   }
 
-  function renderProductTree() {
+  async function setProductView(dim) {
+    if (!['category', 'supplier', 'brand'].includes(dim)) return;
+    productView.viewDim = dim;
+    document.querySelectorAll('[data-pview]').forEach((b) => b.classList.toggle('active', b.dataset.pview === dim));
+    const tree = document.getElementById('productTree');
+    const key = dim === 'supplier' ? 'suppliers' : dim === 'brand' ? 'brands' : '';
+    if (key && !productView[key].length) {
+      if (tree) tree.innerHTML = '<div class="loading-block"><div class="spinner"></div>正在加载…</div>';
+      try {
+        const d = await api(dim === 'supplier' ? '/api/basedata/suppliers' : '/api/basedata/brands');
+        productView[key] = d[key] || [];
+      } catch (err) {
+        if (tree && productView.viewDim === dim) tree.innerHTML = `<div class="area-empty" style="color:var(--red)">${esc(err.message)}</div>`;
+        return;
+      }
+    }
+    if (productView.viewDim === dim) renderProductNav();
+  }
+
+  function renderProductNav() {
     const tree = document.getElementById('productTree');
     if (!tree) return;
+    const dim = productView.viewDim;
+    const title = document.getElementById('productNavTitle');
     const count = document.getElementById('productTreeCount');
-    if (count) count.textContent = `共 ${productView.categories.length} 个分类`;
-    tree.innerHTML = `<div class="area-node">
-      <div class="area-node-row ${productView.selectedCategoryId === 0 ? 'active' : ''}" data-pcat="0" style="padding-left:10px">
-        <span class="tree-caret placeholder"></span><span class="tree-label">全部分类</span><span class="tree-count">${productView.categories.length}</span>
-      </div>
-      <div class="area-node-children">${categoryChildren(0, productView.categories).map((k) => productCategoryNodeHTML(k, 1)).join('')}</div>
-    </div>`;
+    document.querySelectorAll('[data-pview]').forEach((b) => b.classList.toggle('active', b.dataset.pview === dim));
+    if (title) title.textContent = { category: '商品分类', supplier: '货商列表', brand: '品牌列表' }[dim];
+    if (dim === 'category') {
+      if (count) count.textContent = `共 ${productView.categories.length} 个分类`;
+      tree.innerHTML = `<div class="area-node">
+        <div class="area-node-row ${productView.selectedCategoryId === 0 ? 'active' : ''}" data-pcat="0" style="padding-left:10px">
+          <span class="tree-caret placeholder"></span><span class="tree-label">全部分类</span><span class="tree-count">${productView.categories.length}</span>
+        </div>
+        <div class="area-node-children">${categoryChildren(0, productView.categories).map((k) => productCategoryNodeHTML(k, 1)).join('')}</div>
+      </div>`;
+    } else {
+      const isSupplier = dim === 'supplier';
+      const list = isSupplier ? productView.suppliers : productView.brands;
+      const selectedId = isSupplier ? productView.filters.supplierId : productView.filters.brandId;
+      if (count) count.textContent = `共 ${list.length} 个${isSupplier ? '货商' : '品牌'}`;
+      tree.innerHTML = `<div class="area-node">
+        <div class="area-node-row ${selectedId === null ? 'active' : ''}" data-pnav-id="" style="padding-left:10px">
+          <span class="tree-caret placeholder"></span><span class="tree-label">${isSupplier ? '全部货商' : '全部品牌'}</span><span class="tree-count">${list.length}</span>
+        </div>
+        ${list.map((item) => {
+          const id = Number(item.id);
+          const code = isSupplier ? item.supplier_code : item.brand_code;
+          const name = isSupplier ? item.supplier_name : item.brand_name;
+          return `<div class="area-node-row ${selectedId !== null && Number(selectedId) === id ? 'active' : ''}" data-pnav-id="${id}" style="padding-left:10px">
+            <span class="tree-caret placeholder"></span><span class="tree-label">[${esc(code)}] ${esc(name)}</span>
+          </div>`;
+        }).join('') || '<div class="area-empty">暂无数据</div>'}
+      </div>`;
+    }
     tree.onclick = (e) => {
       const caret = e.target.closest('[data-ptoggle]');
-      if (caret) {
+      if (caret && dim === 'category') {
         const id = Number(caret.dataset.ptoggle);
         if (productView.collapsed.has(id)) productView.collapsed.delete(id);
         else productView.collapsed.add(id);
-        renderProductTree();
+        renderProductNav();
         return;
       }
-      const row = e.target.closest('[data-pcat]');
-      if (row) {
-        productView.selectedCategoryId = Number(row.dataset.pcat);
+      const categoryRow = e.target.closest('[data-pcat]');
+      if (categoryRow && dim === 'category') {
+        productView.selectedCategoryId = Number(categoryRow.dataset.pcat);
         productView.page = 1;
-        renderProductTree();
+        syncProductAdvancedControls();
+        renderProductNav();
+        loadProducts();
+        return;
+      }
+      const row = e.target.closest('[data-pnav-id]');
+      if (row && dim !== 'category') {
+        const raw = row.dataset.pnavId;
+        const id = raw === '' ? null : Number(raw);
+        if (dim === 'supplier') {
+          const item = productView.suppliers.find((s) => Number(s.id) === id);
+          Object.assign(productView.filters, { supplierId: id, supplierName: item ? item.supplier_name : '' });
+        } else {
+          const item = productView.brands.find((b) => Number(b.id) === id);
+          Object.assign(productView.filters, { brandId: id, brandName: item ? item.brand_name : '' });
+        }
+        productView.page = 1;
+        syncProductAdvancedControls();
+        renderProductNav();
         loadProducts();
       }
     };
+  }
+
+  async function openProductPicker(kind) {
+    const config = {
+      supplier: { title: '选择主供应商', placeholder: '搜索供应商编码 / 名称 / 联系人' },
+      brand: { title: '选择品牌', placeholder: '搜索品牌编码 / 名称' },
+      creator: { title: '选择创建人', placeholder: '搜索创建人' },
+    }[kind];
+    if (!config) return;
+    let selected = kind === 'supplier'
+      ? (productView.filters.supplierId === null ? '' : String(productView.filters.supplierId))
+      : kind === 'brand'
+        ? (productView.filters.brandId === null ? '' : String(productView.filters.brandId))
+        : productView.filters.createBy;
+    let items = [];
+    const modal = openModal(`<div class="modal-head"><h3>${config.title}</h3><button type="button" class="modal-x" data-close>×</button></div>
+      <div class="modal-body">
+        <input class="input" id="productPickerSearch" placeholder="${config.placeholder}" autocomplete="off">
+        <div class="product-picker-results" id="productPickerResults"><div class="loading-block"><div class="spinner"></div>正在加载…</div></div>
+      </div>
+      <div class="modal-foot"><button type="button" class="btn btn-secondary" data-close>取消</button>
+        <button type="button" class="btn btn-primary" id="productPickerConfirm" ${selected ? '' : 'disabled'}>确认</button></div>`);
+    const search = modal.mask.querySelector('#productPickerSearch');
+    const results = modal.mask.querySelector('#productPickerResults');
+    const confirm = modal.mask.querySelector('#productPickerConfirm');
+    const renderOptions = () => {
+      results.innerHTML = items.length ? items.map((item) => `<div class="product-picker-row ${String(item.value) === selected ? 'active' : ''}" data-pick-value="${esc(item.value)}">
+        <input type="radio" name="productPickerOption" ${String(item.value) === selected ? 'checked' : ''}>
+        <span class="picker-label">${esc(item.label)}</span><span class="picker-meta">${esc(item.meta || '')}</span>
+      </div>`).join('') : '<div class="area-empty">没有匹配的数据</div>';
+    };
+    const loadOptions = async () => {
+      results.innerHTML = '<div class="loading-block"><div class="spinner"></div>正在加载…</div>';
+      const keyword = encodeURIComponent(search.value.trim());
+      const url = kind === 'supplier' ? `/api/basedata/suppliers?keyword=${keyword}`
+        : kind === 'brand' ? `/api/basedata/brands?keyword=${keyword}`
+          : `/api/basedata/products/creators?keyword=${keyword}`;
+      try {
+        const d = await api(url);
+        items = kind === 'supplier'
+          ? (d.suppliers || []).map((s) => ({ value: String(s.id), label: s.supplier_name, meta: s.supplier_code }))
+          : kind === 'brand'
+            ? (d.brands || []).map((b) => ({ value: String(b.id), label: b.brand_name, meta: b.brand_code }))
+            : (d.creators || []).map((name) => ({ value: name, label: name, meta: '创建人' }));
+        renderOptions();
+      } catch (err) {
+        results.innerHTML = `<div class="area-empty" style="color:var(--red)">${esc(err.message)}</div>`;
+      }
+    };
+    results.addEventListener('click', (e) => {
+      const row = e.target.closest('[data-pick-value]');
+      if (!row) return;
+      selected = row.dataset.pickValue;
+      confirm.disabled = false;
+      renderOptions();
+    });
+    let timer;
+    search.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(loadOptions, 200);
+    });
+    confirm.addEventListener('click', () => {
+      const item = items.find((x) => String(x.value) === selected);
+      if (kind === 'supplier') Object.assign(productView.filters, {
+        supplierId: selected === '' ? null : Number(selected),
+        supplierName: item ? item.label : productView.filters.supplierName,
+      });
+      if (kind === 'brand') Object.assign(productView.filters, {
+        brandId: selected === '' ? null : Number(selected),
+        brandName: item ? item.label : productView.filters.brandName,
+      });
+      if (kind === 'creator') productView.filters.createBy = selected;
+      syncProductAdvancedControls();
+      renderProductNav();
+      modal.close();
+    });
+    await loadOptions();
+    search.focus();
   }
 
   async function loadProducts() {
@@ -2130,7 +2359,7 @@
           canIssue && audit === 1 ? `<button class="btn-link" data-pissue="${it.id}">下发</button>` : '',
           canDel ? `<button class="btn-link danger" data-pdel="${it.id}">删除</button>` : '',
         ].filter(Boolean).join('');
-        const typeLabel = ({NORMAL:'普通',SPLIT:'拆分',ASSEMBLE:'组装',AUTO_SPLIT:'自动拆分',AUTO_ASSEMBLE:'自动组装',PROMO_PACK:'特价打包'})[it.productType] || '-';
+        const typeLabel = ({NORMAL:'普通',SPLIT:'拆分',ASSEMBLE:'组装',AUTO_SPLIT:'自动拆分',AUTO_ASSEMBLE:'自动组装',PROMO_BUNDLE:'特价打包'})[it.productType] || '-';
         return `<tr>
           ${canBatch ? `<td><input type="checkbox" class="product-select" data-id="${it.id}"></td>` : ''}
           <td class="mono">${esc(it.autoCode || it.code || '-')}</td>
