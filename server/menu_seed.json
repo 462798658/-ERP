@@ -2716,6 +2716,54 @@
       ]
     },
     {
+      "name": "新品申请",
+      "code": "basedata:product:new-apply:add",
+      "page_code": "basedata:product:new-apply",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "提交申请",
+      "code": "basedata:product:new-apply:submit",
+      "page_code": "basedata:product:new-apply",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "审核申请",
+      "code": "basedata:product:new-apply:audit",
+      "page_code": "basedata:product:new-apply",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "驳回申请",
+      "code": "basedata:product:new-apply:reject",
+      "page_code": "basedata:product:new-apply",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "删除申请",
+      "code": "basedata:product:new-apply:delete",
+      "page_code": "basedata:product:new-apply",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "导出申请",
+      "code": "basedata:product:new-apply:export",
+      "page_code": "basedata:product:new-apply",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
       "name": "新增分类",
       "code": "basedata:product:category:add",
       "page_code": "basedata:product:category",

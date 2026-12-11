@@ -294,6 +294,13 @@ BUTTONS = [
     ("导出商品", "basedata:product:list:export", ["HQ_OPERATOR"]),
     ("复制并新增商品", "basedata:product:list:clone", ["HQ_OPERATOR"]),
     ("批量修改商品", "basedata:product:list:batch", ["HQ_OPERATOR"]),
+    # 新品申请
+    ("新品申请", "basedata:product:new-apply:add", ["HQ_OPERATOR"]),
+    ("提交申请", "basedata:product:new-apply:submit", ["HQ_OPERATOR"]),
+    ("审核申请", "basedata:product:new-apply:audit", ["HQ_OPERATOR"]),
+    ("驳回申请", "basedata:product:new-apply:reject", ["HQ_OPERATOR"]),
+    ("删除申请", "basedata:product:new-apply:delete", ["HQ_OPERATOR"]),
+    ("导出申请", "basedata:product:new-apply:export", ["HQ_OPERATOR"]),
     ("新增分类", "basedata:product:category:add", ["HQ_OPERATOR"]),
     ("编辑分类", "basedata:product:category:edit", ["HQ_OPERATOR"]),
     ("删除分类", "basedata:product:category:delete", ["HQ_OPERATOR"]),
