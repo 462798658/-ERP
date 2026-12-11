@@ -448,6 +448,8 @@
     state.route = path;
     const productForm = path === '/basedata/product/form';
     if (productForm) state.route = '/basedata/product';
+    const applyForm = path === '/basedata/product/new-apply/form';
+    if (applyForm) state.route = '/basedata/product/new-apply';
     renderTopbar();
     if (productForm) {
       const pm = state.menuByRoute.get('/basedata/product');
@@ -455,6 +457,13 @@
       state.openGroups.add(pm.group_name);
       renderSidebar();
       return renderProductFormPage(pm);
+    }
+    if (applyForm) {
+      const am = state.menuByRoute.get('/basedata/product/new-apply');
+      if (!am) { renderForbidden(); return; }
+      state.openGroups.add(am.group_name);
+      renderSidebar();
+      return renderApplyFormPage(am);
     }
     let menu = state.menuByRoute.get(path);
     if (!menu) {
@@ -472,6 +481,7 @@
     if (path === '/basedata/store' || path === '/basedata/store/list') return renderStorePage(menu);
     if (path === '/basedata/store/area') return renderAreaPage(menu);
     if (path === '/basedata/product') return renderProductPage(menu);
+    if (path === '/basedata/product/new-apply') return renderApplyPage(menu);
     if (path === '/basedata/product/category') return renderCategoryPage(menu);
     return renderPlaceholder(menu);
   }
@@ -2922,6 +2932,885 @@
       toast(err.message, 'error');
       if (btn) btn.disabled = false;
     });
+  }
+
+
+  /* === 新品申请 === */
+  const APPLY_STATUS_META = [
+    { v: 'draft', text: '待提交', cls: 'gray' },
+    { v: 'pending', text: '待审核', cls: 'orange' },
+    { v: 'approved', text: '已审核', cls: 'green' },
+    { v: 'rejected', text: '已驳回', cls: 'pink' },
+  ];
+  function applyDefaultRange() {
+    const end = new Date();
+    const start = new Date();
+    start.setDate(start.getDate() - 30);
+    const f = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    return { start: f(start), end: f(end) };
+  }
+  function applyBtn(suffix) {
+    return (state.buttonByPage.get('basedata:product:new-apply') || []).some((b) => b.code === `basedata:product:new-apply:${suffix}`);
+  }
+  function applyStatusBadge(v) {
+    const m = APPLY_STATUS_META.find((x) => x.v === v) || { text: v || '未知', cls: 'gray' };
+    return `<span class="type-badge ${m.cls}">${esc(m.text)}</span>`;
+  }
+  const _applyRange = applyDefaultRange();
+  const applyView = {
+    keyword: '', status: '', storeId: '', storeName: '',
+    startTime: _applyRange.start, endTime: _applyRange.end,
+    page: 1, pageSize: 20, sort: 'applyAt', order: 'desc',
+    tableSize: localStorage.getItem('applyTableSize') || 'medium',
+    items: [], total: 0, stores: [],
+  };
+
+  function goApplyList() {
+    history.pushState({}, '', '/basedata/product/new-apply');
+    state.route = '/basedata/product/new-apply';
+    renderSidebar(); renderTopbar(); renderRoute();
+  }
+  function openApplyFormPage(applyId, readonly) {
+    const qs = new URLSearchParams();
+    if (applyId) qs.set('id', String(applyId));
+    if (readonly) qs.set('readonly', '1');
+    const q = qs.toString();
+    history.pushState({}, '', `/basedata/product/new-apply/form${q ? `?${q}` : ''}`);
+    state.route = '/basedata/product/new-apply';
+    renderSidebar(); renderTopbar(); renderRoute();
+  }
+
+  async function renderApplyPage(menu) {
+    const content = document.getElementById('content');
+    content.innerHTML = `
+      <div class="page">
+        <div class="page-head">
+          <div><div class="eyebrow">${esc(menu.group_name)}</div><h1>新品申请</h1>
+            <p>发起新品建档申请，审核通过后自动生成正式商品档案，形成申请→审核→驳回→建档闭环。</p></div>
+          <div class="head-actions">
+            <select class="input table-size-select" id="applyTableSize">
+              <option value="compact" ${applyView.tableSize === 'compact' ? 'selected' : ''}>紧凑</option>
+              <option value="medium" ${applyView.tableSize === 'medium' ? 'selected' : ''}>适中</option>
+              <option value="loose" ${applyView.tableSize === 'loose' ? 'selected' : ''}>宽松</option>
+            </select>
+            ${applyBtn('export') ? `<button class="btn btn-secondary" id="applyExport">${icon('archive')}导出</button>` : ''}
+            ${applyBtn('delete') ? `<button class="btn btn-secondary" id="applyDelete">删除</button>` : ''}
+            ${applyBtn('reject') ? `<button class="btn btn-secondary" id="applyReject">驳回</button>` : ''}
+            ${applyBtn('audit') ? `<button class="btn btn-secondary" id="applyAudit">${icon('check')}审核通过</button>` : ''}
+            ${applyBtn('submit') ? `<button class="btn btn-secondary" id="applySubmit">提交</button>` : ''}
+            ${applyBtn('add') ? `<button class="btn btn-primary" id="applyAdd">${icon('plus')}新品申请</button>` : ''}
+          </div>
+        </div>
+        <div class="panel">
+          <div class="product-filters">
+            <input class="input" id="applyKeyword" placeholder="搜索条码 / 名称 / 拼音码 / 自编码" value="${esc(applyView.keyword)}">
+            <button class="btn btn-secondary btn-sm" id="applyStoreBtn">${icon('store')}申请机构：${esc(applyView.storeName || '全部门店')}</button>
+            <input class="input" type="date" id="applyStartTime" value="${esc(applyView.startTime)}" style="max-width:150px">
+            <span class="muted" style="font-size:12px">至</span>
+            <input class="input" type="date" id="applyEndTime" value="${esc(applyView.endTime)}" style="max-width:150px">
+            <select class="input" id="applyStatusFilter">
+              <option value="">全部状态</option>
+              ${APPLY_STATUS_META.map((m) => `<option value="${m.v}" ${applyView.status === m.v ? 'selected' : ''}>${m.text}</option>`).join('')}
+            </select>
+            <button class="btn btn-primary btn-sm" id="applySearchBtn">查询</button>
+            <button class="btn btn-secondary btn-sm" id="applyResetBtn">重置</button>
+          </div>
+          <div id="applyTableWrap" class="table-size-${applyView.tableSize}"><div class="loading-block"><div class="spinner"></div>正在加载申请…</div></div>
+        </div>
+      </div>`;
+    document.getElementById('applyAdd')?.addEventListener('click', () => openApplyFormPage(0));
+    document.getElementById('applyExport')?.addEventListener('click', exportApplies);
+    document.getElementById('applySubmit')?.addEventListener('click', submitApplies);
+    document.getElementById('applyAudit')?.addEventListener('click', auditApplies);
+    document.getElementById('applyReject')?.addEventListener('click', openApplyReject);
+    document.getElementById('applyDelete')?.addEventListener('click', deleteApplies);
+    document.getElementById('applyStoreBtn')?.addEventListener('click', openApplyStorePicker);
+    const sizeSel = document.getElementById('applyTableSize');
+    sizeSel?.addEventListener('change', () => {
+      applyView.tableSize = sizeSel.value;
+      localStorage.setItem('applyTableSize', applyView.tableSize);
+      const wrap = document.getElementById('applyTableWrap');
+      if (wrap) wrap.className = `table-size-${applyView.tableSize}`;
+    });
+    const kw = document.getElementById('applyKeyword');
+    let timer;
+    kw?.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { applyView.keyword = kw.value; applyView.page = 1; loadApplies(); }, 200);
+    });
+    kw?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { clearTimeout(timer); applyView.keyword = kw.value; applyView.page = 1; loadApplies(); }
+    });
+    document.getElementById('applySearchBtn')?.addEventListener('click', () => {
+      applyView.keyword = kw?.value || '';
+      applyView.status = document.getElementById('applyStatusFilter')?.value ?? '';
+      applyView.startTime = document.getElementById('applyStartTime')?.value ?? '';
+      applyView.endTime = document.getElementById('applyEndTime')?.value ?? '';
+      applyView.page = 1;
+      loadApplies();
+    });
+    document.getElementById('applyResetBtn')?.addEventListener('click', () => {
+      applyView.keyword = ''; applyView.status = ''; applyView.storeId = ''; applyView.storeName = '';
+      const r = applyDefaultRange();
+      applyView.startTime = r.start; applyView.endTime = r.end;
+      applyView.page = 1;
+      if (kw) kw.value = '';
+      const sf = document.getElementById('applyStatusFilter'); if (sf) sf.value = '';
+      const st = document.getElementById('applyStartTime'); if (st) st.value = applyView.startTime;
+      const et = document.getElementById('applyEndTime'); if (et) et.value = applyView.endTime;
+      const sb = document.getElementById('applyStoreBtn');
+      if (sb) sb.innerHTML = `${icon('store')}申请机构：全部门店`;
+      loadApplies();
+    });
+    try {
+      const sd = await api('/api/basedata/stores');
+      applyView.stores = sd.stores || [];
+    } catch (e) {
+      applyView.stores = (state.profile && state.profile.stores) || [];
+    }
+    await loadApplies();
+  }
+
+  function openApplyStorePicker() {
+    const stores = applyView.stores || [];
+    const { mask, close } = openModal(`
+      <div class="modal-head"><h3>选择申请机构（门店）</h3><button type="button" class="modal-x" data-close>×</button></div>
+      <div class="modal-body">
+        <div class="field"><label>关键字过滤</label><input class="input" id="applyStoreKw" placeholder="输入门店名称 / 编码"></div>
+        <div id="applyStoreList" style="max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px">
+          <label class="store-pick-item" style="display:block;padding:6px 8px;cursor:pointer">
+            <input type="radio" name="applyStorePick" value="" ${!applyView.storeId ? 'checked' : ''}> 全部门店</label>
+          ${stores.map((s) => `<label class="store-pick-item" style="display:block;padding:6px 8px;cursor:pointer">
+            <input type="radio" name="applyStorePick" value="${s.id}" data-name="${esc(s.store_name || '')}" ${String(applyView.storeId) === String(s.id) ? 'checked' : ''}> [${esc(s.store_no || s.id)}] ${esc(s.store_name || '')}</label>`).join('')}
+        </div>
+      </div>
+      <div class="modal-foot"><button type="button" class="btn btn-secondary" data-close>取消</button><button type="button" class="btn btn-primary" id="applyStoreConfirm">确定</button></div>
+    `);
+    const kwEl = mask.querySelector('#applyStoreKw');
+    kwEl?.addEventListener('input', () => {
+      const q = kwEl.value.trim().toLowerCase();
+      mask.querySelectorAll('#applyStoreList .store-pick-item').forEach((el) => {
+        el.style.display = !q || el.textContent.toLowerCase().includes(q) ? '' : 'none';
+      });
+    });
+    mask.querySelector('#applyStoreConfirm')?.addEventListener('click', () => {
+      const checked = mask.querySelector('input[name="applyStorePick"]:checked');
+      if (checked) {
+        applyView.storeId = checked.value || '';
+        applyView.storeName = checked.dataset.name || '';
+        applyView.page = 1;
+        const btn = document.getElementById('applyStoreBtn');
+        if (btn) btn.innerHTML = `${icon('store')}申请机构：${esc(applyView.storeName || '全部门店')}`;
+        loadApplies();
+      }
+      close();
+    });
+  }
+
+  function applyFilterParams(includePage = true) {
+    const p = new URLSearchParams();
+    if (applyView.keyword.trim()) p.set('keyword', applyView.keyword.trim());
+    if (applyView.storeId) p.set('storeId', applyView.storeId);
+    if (applyView.status) p.set('status', applyView.status);
+    if (applyView.startTime) p.set('startTime', applyView.startTime);
+    if (applyView.endTime) p.set('endTime', applyView.endTime);
+    p.set('sort', applyView.sort);
+    p.set('order', applyView.order);
+    if (includePage) { p.set('page', String(applyView.page)); p.set('pageSize', String(applyView.pageSize)); }
+    return p;
+  }
+
+  async function loadApplies() {
+    const wrap = document.getElementById('applyTableWrap');
+    if (!wrap) return;
+    wrap.innerHTML = '<div class="loading-block"><div class="spinner"></div>正在加载申请…</div>';
+    try {
+      const d = await api(`/api/basedata/product-apply/list?${applyFilterParams().toString()}`);
+      applyView.items = d.items || [];
+      applyView.total = Number(d.total || 0);
+      if (Number(d.page)) applyView.page = Number(d.page);
+      if (Number(d.pageSize)) applyView.pageSize = Number(d.pageSize);
+      if (!applyView.items.length && applyView.page > 1) { applyView.page -= 1; return loadApplies(); }
+      renderApplyTable();
+    } catch (err) {
+      wrap.innerHTML = `<div class="area-empty" style="padding:36px;text-align:center;color:var(--red)">${esc(err.message)}</div>`;
+    }
+  }
+
+  function applyPagerHTML() {
+    const totalPages = Math.max(1, Math.ceil(applyView.total / applyView.pageSize));
+    const cur = applyView.page;
+    let start = Math.max(1, cur - 2);
+    const end = Math.min(totalPages, start + 4);
+    start = Math.max(1, end - 4);
+    let btns = `<button type="button" class="pager-btn" data-apage="${cur - 1}" ${cur <= 1 ? 'disabled' : ''}>上一页</button>`;
+    for (let i = start; i <= end; i += 1) btns += `<button type="button" class="pager-btn ${i === cur ? 'active' : ''}" data-apage="${i}">${i}</button>`;
+    btns += `<button type="button" class="pager-btn" data-apage="${cur + 1}" ${cur >= totalPages ? 'disabled' : ''}>下一页</button>`;
+    return `<div class="pager">
+      <span class="pager-info">共 ${num(applyView.total)} 条</span>
+      <div class="pager-btns">${btns}</div>
+      <span class="pager-info" style="margin-left:auto">每页
+        <select id="applyPageSize">${[20, 50, 100].map((n) => `<option value="${n}" ${applyView.pageSize === n ? 'selected' : ''}>${n}</option>`).join('')}</select> 条
+      </span>
+    </div>`;
+  }
+
+  function renderApplyTable() {
+    const wrap = document.getElementById('applyTableWrap');
+    if (!wrap) return;
+    wrap.className = `table-size-${applyView.tableSize}`;
+    const arrow = (k) => (applyView.sort === k ? (applyView.order === 'asc' ? ' ↑' : ' ↓') : '');
+    const rows = applyView.items;
+    const canEdit = applyBtn('add');
+    const hasBatch = applyBtn('submit') || applyBtn('audit') || applyBtn('reject') || applyBtn('delete');
+    const colCount = 20 + (hasBatch ? 1 : 0);
+    const th = (label, key) => (key ? `<th class="sortable" data-asort="${key}">${label}${arrow(key)}</th>` : `<th>${label}</th>`);
+    wrap.innerHTML = `<div class="table-wrap" style="overflow-x:auto"><table class="data" style="min-width:2000px">
+      <thead><tr>
+        ${hasBatch ? '<th><input type="checkbox" id="applySelectAll"></th>' : ''}
+        <th>序号</th>${th('申请机构')}${th('条码', 'barcode')}${th('自编码', 'autoCode')}${th('商品名称')}${th('申请状态')}${th('审核人')}${th('审核时间', 'auditAt')}${th('申请时间', 'applyAt')}${th('单位', 'unit')}${th('规格', 'specText')}${th('商品类别')}${th('供应商')}${th('进价')}${th('零售价')}${th('会员价')}${th('配送价')}${th('批发价')}${th('申请来源')}${th('操作')}
+      </tr></thead>
+      <tbody>${rows.length ? rows.map((it, idx) => {
+        const editable = ['draft', 'rejected'].includes(it.applyStatus);
+        const ops = [
+          canEdit && editable ? `<button class="btn-link" data-aedit="${it.id}">编辑</button>` : '',
+          !editable ? `<button class="btn-link" data-aview="${it.id}">查看</button>` : '',
+          it.applyStatus === 'approved' && it.productId ? `<button class="btn-link" data-agopro="${it.productId}">商品档案</button>` : '',
+        ].filter(Boolean).join('') || '-';
+        return `<tr>
+          ${hasBatch ? `<td><input type="checkbox" class="apply-select" data-id="${it.id}" data-status="${esc(it.applyStatus)}"></td>` : ''}
+          <td>${(applyView.page - 1) * applyView.pageSize + idx + 1}</td>
+          <td>${esc(it.storeName || '-')}</td>
+          <td class="mono">${esc(it.barcode || '-')}</td>
+          <td class="mono">${esc(it.autoCode || '-')}</td>
+          <td class="t-link">${esc(it.name || '-')}</td>
+          <td>${applyStatusBadge(it.applyStatus)}</td>
+          <td>${esc(it.auditor || '-')}</td>
+          <td class="mono">${esc(it.auditAt || '-')}</td>
+          <td class="mono">${esc(it.applyAt || '-')}</td>
+          <td>${esc(it.unit || '-')}</td>
+          <td>${esc(it.specText || '-')}</td>
+          <td>${esc(it.categoryName || '-')}</td>
+          <td>${esc(it.supplierName || '-')}</td>
+          <td class="t-num">${money(it.costPrice)}</td>
+          <td class="t-num">${money(it.retailPrice)}</td>
+          <td class="t-num">${money(it.memberPrice)}</td>
+          <td class="t-num">${money(it.shipPrice)}</td>
+          <td class="t-num">${money(it.wholesalePrice)}</td>
+          <td>${esc(it.source || '-')}</td>
+          <td class="t-right row-ops">${ops}</td>
+        </tr>`;
+      }).join('') : `<tr><td colspan="${colCount}"><div class="pos-cart-empty">当前筛选条件下暂无申请记录</div></td></tr>`}</tbody>
+    </table></div>${applyPagerHTML()}`;
+    wrap.querySelectorAll('[data-asort]').forEach((thEl) => thEl.addEventListener('click', () => {
+      const k = thEl.dataset.asort;
+      if (applyView.sort === k) applyView.order = applyView.order === 'asc' ? 'desc' : 'asc';
+      else { applyView.sort = k; applyView.order = 'asc'; }
+      applyView.page = 1;
+      loadApplies();
+    }));
+    wrap.querySelectorAll('[data-apage]').forEach((b) => b.addEventListener('click', () => {
+      const p = Number(b.dataset.apage);
+      if (!p || p === applyView.page) return;
+      applyView.page = p;
+      loadApplies();
+    }));
+    wrap.querySelector('#applyPageSize')?.addEventListener('change', (e) => {
+      applyView.pageSize = Number(e.target.value) || 20;
+      applyView.page = 1;
+      loadApplies();
+    });
+    wrap.querySelector('#applySelectAll')?.addEventListener('change', (e) => {
+      wrap.querySelectorAll('.apply-select').forEach((cb) => { cb.checked = e.target.checked; });
+    });
+    wrap.querySelectorAll('[data-aedit]').forEach((b) => b.addEventListener('click', () => openApplyFormPage(Number(b.dataset.aedit), false)));
+    wrap.querySelectorAll('[data-aview]').forEach((b) => b.addEventListener('click', () => openApplyFormPage(Number(b.dataset.aview), true)));
+    wrap.querySelectorAll('[data-agopro]').forEach((b) => b.addEventListener('click', () => openProductFormPage(Number(b.dataset.agopro))));
+  }
+
+  function applySelectedIds(statuses) {
+    return [...document.querySelectorAll('.apply-select:checked')]
+      .filter((cb) => statuses.includes(cb.dataset.status))
+      .map((cb) => Number(cb.dataset.id));
+  }
+  async function submitApplies() {
+    const ids = applySelectedIds(['draft', 'rejected']);
+    if (!ids.length) { toast('请选择待提交或已驳回的申请', 'error'); return; }
+    try {
+      const r = await api('/api/basedata/product-apply/submit', { method: 'POST', body: JSON.stringify({ ids }) });
+      toast(`已提交 ${r.updated || 0} 条${(r.failed || []).length ? `，${r.failed.length} 条失败` : ''}`);
+      (r.failed || []).forEach((f) => toast(f.error, 'error'));
+      loadApplies();
+    } catch (e) { toast(e.message, 'error'); }
+  }
+  async function auditApplies() {
+    const ids = applySelectedIds(['pending']);
+    if (!ids.length) { toast('请选择待审核的申请', 'error'); return; }
+    if (!window.confirm(`确认审核通过 ${ids.length} 条申请？通过后将自动生成正式商品档案。`)) return;
+    try {
+      const r = await api('/api/basedata/product-apply/audit', { method: 'POST', body: JSON.stringify({ ids }) });
+      toast(`已通过 ${r.approved || 0} 条，生成商品 ${(r.productIds || []).length} 个${(r.failed || []).length ? `，${r.failed.length} 条失败` : ''}`);
+      (r.failed || []).forEach((f) => toast(f.error, 'error'));
+      loadApplies();
+    } catch (e) { toast(e.message, 'error'); }
+  }
+  function openApplyReject() {
+    const ids = applySelectedIds(['pending']);
+    if (!ids.length) { toast('请选择待审核的申请', 'error'); return; }
+    const { mask, close } = openModal(`
+      <div class="modal-head"><h3>驳回申请</h3><button type="button" class="modal-x" data-close>×</button></div>
+      <div class="modal-body">
+        <div class="field"><label>驳回原因 <span class="required">*</span></label>
+          <textarea class="input" id="applyRejectReason" rows="4" placeholder="请填写驳回原因，将反馈给申请人"></textarea>
+          <div class="field-error"></div></div>
+      </div>
+      <div class="modal-foot"><button type="button" class="btn btn-secondary" data-close>取消</button><button type="button" class="btn btn-primary" id="applyRejectConfirm">确认驳回</button></div>
+    `);
+    mask.querySelector('#applyRejectConfirm')?.addEventListener('click', async () => {
+      const ta = mask.querySelector('#applyRejectReason');
+      const reason = ta.value.trim();
+      const field = ta.closest('.field');
+      const fe = field?.querySelector('.field-error');
+      field?.classList.remove('invalid');
+      if (fe) fe.textContent = '';
+      if (!reason) { field?.classList.add('invalid'); if (fe) fe.textContent = '请填写驳回原因'; return; }
+      const btn = mask.querySelector('#applyRejectConfirm');
+      btn.disabled = true;
+      try {
+        const r = await api('/api/basedata/product-apply/reject', { method: 'POST', body: JSON.stringify({ ids, reason }) });
+        toast(`已驳回 ${r.updated || 0} 条${(r.failed || []).length ? `，${r.failed.length} 条失败` : ''}`);
+        (r.failed || []).forEach((f) => toast(f.error, 'error'));
+        close(); loadApplies();
+      } catch (e) { toast(e.message, 'error'); btn.disabled = false; }
+    });
+  }
+  async function deleteApplies() {
+    const ids = applySelectedIds(['draft', 'rejected']);
+    if (!ids.length) { toast('请选择待提交或已驳回的申请', 'error'); return; }
+    if (!window.confirm(`确认删除 ${ids.length} 条申请？删除后不可恢复。`)) return;
+    let ok = 0; let fail = 0;
+    for (const id of ids) {
+      try { await api(`/api/basedata/product-apply/${id}`, { method: 'DELETE' }); ok += 1; }
+      catch (e) { fail += 1; toast(e.message, 'error'); }
+    }
+    toast(`已删除 ${ok} 条${fail ? `，${fail} 条失败` : ''}`);
+    loadApplies();
+  }
+  async function exportApplies() {
+    try {
+      const res = await fetch(`/api/basedata/product-apply/export?${applyFilterParams(false).toString()}`, {
+        headers: state.token ? { Authorization: `Bearer ${state.token}` } : {},
+      });
+      if (!res.ok) {
+        let msg = `导出失败（${res.status}）`;
+        try { const d = await res.json(); if (d.error) msg = d.error; } catch (e) { /* ignore */ }
+        throw new Error(msg);
+      }
+      const blob = await res.blob();
+      const now = new Date();
+      const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `新品申请导出_${stamp}.csv`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      toast('导出已开始');
+    } catch (e) { toast(e.message, 'error'); }
+  }
+
+
+  /* === 新品申请 · 表单 === */
+  function collectApplyPayload(root, detail, formImages, panes) {
+    const q = (n) => root.querySelector(`[name="${n}"]`);
+    const sval = (n) => String(q(n)?.value ?? '').trim();
+    const n0 = (n) => { const v = sval(n); return v === '' ? 0 : Number(v); };
+    const rowVal = (tr, f) => String(tr.querySelector(`[data-f="${f}"]`)?.value ?? '').trim();
+    const rowPrice = (tr, code) => { const v = tr.querySelector(`[data-price="${code}"]`)?.value ?? ''; return v === '' ? 0 : Number(v); };
+    let firstBad = null;
+    let firstMsg = '';
+    const markBad = (el, msg) => {
+      if (!el) return;
+      el.classList.add('invalid');
+      const field = el.closest('.field');
+      if (field) {
+        field.classList.add('invalid');
+        const fe = field.querySelector('.field-error');
+        if (fe) fe.textContent = msg;
+      }
+      if (!firstBad) { firstBad = el; firstMsg = msg; }
+    };
+    root.querySelectorAll('.invalid').forEach((el) => el.classList.remove('invalid'));
+    root.querySelectorAll('.field.invalid').forEach((el) => el.classList.remove('invalid'));
+    root.querySelectorAll('.field-error').forEach((el) => { el.textContent = ''; });
+    const free = !!q('isFreePrice')?.checked;
+    root.querySelectorAll('[data-required]').forEach((el) => {
+      if (el.name === 'retailPrice' && free) return;
+      if (el.disabled) return;
+      const v = String(el.value ?? '').trim();
+      if (!v || (el.name === 'categoryId' && v === '0')) markBad(el, '请填写该项');
+    });
+    root.querySelectorAll('#pfBarcodeRows tr').forEach((tr) => {
+      const inp = tr.querySelector('[data-f="barcode"]');
+      if (inp && !inp.disabled && !inp.value.trim()) markBad(inp, '辅助条码必填');
+    });
+    root.querySelectorAll('#pfUnitRows tr').forEach((tr) => {
+      const name = tr.querySelector('[data-f="unitName"]');
+      const factor = tr.querySelector('[data-f="factor"]');
+      if (name && !name.disabled && !name.value.trim()) markBad(name, '包装单位必填');
+      if (factor && !factor.disabled && !(Number(factor.value) > 0)) markBad(factor, '换算率需大于 0');
+    });
+    root.querySelectorAll('#pfSpecRows tr').forEach((tr) => {
+      const name = tr.querySelector('[data-f="specName"]');
+      const ratio = tr.querySelector('[data-f="stockRatio"]');
+      if (name && !name.disabled && !name.value.trim()) markBad(name, '规格名称必填');
+      if (ratio && !ratio.disabled && (Number(ratio.value) < 0 || Number(ratio.value) > 100)) markBad(ratio, '扣减比例需在 0-100 之间');
+    });
+    if (firstBad) {
+      const pane = firstBad.closest('[data-pane]');
+      if (pane) {
+        const idx = Number(pane.dataset.pane);
+        panes.forEach((pn) => pn.classList.toggle('active', Number(pn.dataset.pane) === idx));
+        const tabBtns = [...root.querySelectorAll('#pfTabs [data-tab]')];
+        const activeBtn = tabBtns.find((b) => Number(b.dataset.tab) === idx);
+        tabBtns.forEach((b) => b.classList.toggle('active', b === activeBtn));
+      }
+      firstBad.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      toast(firstMsg || '请完善必填项', 'error');
+      return null;
+    }
+    const switchPayload = {};
+    PRODUCT_SWITCHES.forEach(([k]) => { switchPayload[k] = q(k)?.checked ? 1 : 0; });
+    const member = {};
+    [{ code: 'MEMBER1' }, { code: 'MEMBER2' }, { code: 'MEMBER3' }].forEach((l) => { member[l.code] = n0(`price_member_${l.code}`); });
+    const wholesale = {};
+    [{ code: 'WHOLESALE1' }, { code: 'WHOLESALE2' }, { code: 'WHOLESALE3' }].forEach((l) => { wholesale[l.code] = n0(`price_wholesale_${l.code}`); });
+    const loadRowMember = (tr) => {
+      const rm = {};
+      [{ code: 'MEMBER1' }, { code: 'MEMBER2' }, { code: 'MEMBER3' }].forEach((l) => { rm[l.code] = rowPrice(tr, l.code); });
+      return rm;
+    };
+    const loadRowWholesale = (tr) => {
+      const rw = {};
+      [{ code: 'WHOLESALE1' }, { code: 'WHOLESALE2' }, { code: 'WHOLESALE3' }].forEach((l) => { rw[l.code] = rowPrice(tr, l.code); });
+      return rw;
+    };
+    const barcodes = [...root.querySelectorAll('#pfBarcodeRows tr')].map((tr) => ({ barcode: rowVal(tr, 'barcode'), remark: rowVal(tr, 'remark') }));
+    const units = [...root.querySelectorAll('#pfUnitRows tr')].map((tr) => ({
+      unitName: rowVal(tr, 'unitName'), unitBarcode: rowVal(tr, 'unitBarcode'),
+      factor: Number(rowVal(tr, 'factor') || 0), packName: rowVal(tr, 'packName'), packCode: rowVal(tr, 'packCode'),
+      costPrice: Number(rowVal(tr, 'costPrice') || 0), retailPrice: Number(rowVal(tr, 'retailPrice') || 0),
+      prices: { member: loadRowMember(tr), wholesale: loadRowWholesale(tr) },
+    }));
+    const specs = [...root.querySelectorAll('#pfSpecRows tr')].map((tr) => ({
+      specName: rowVal(tr, 'specName'), specBarcode: rowVal(tr, 'specBarcode'), specType: rowVal(tr, 'specType'),
+      retailPrice: Number(rowVal(tr, 'retailPrice') || 0), stockRatio: Number(rowVal(tr, 'stockRatio') || 0),
+      isDefault: !!tr.querySelector('[data-f="isDefault"]')?.checked,
+      status: Number(rowVal(tr, 'status') || 1),
+      prices: { member: loadRowMember(tr), wholesale: loadRowWholesale(tr) },
+    }));
+    const payload = {
+      code: sval('code'), name: sval('name'), categoryId: Number(sval('categoryId') || 0),
+      barcode: sval('barcode'), brand: sval('brand'), unit: sval('unit'), specText: sval('specText'),
+      status: Number(sval('status') || 2), initStock: n0('initStock'),
+      pointsMode: sval('pointsMode'), pointsRate: n0('pointsRate'), pointsRemark: sval('pointsRemark'),
+      logisticsMode: sval('logisticsMode'), storageMode: sval('storageMode'),
+      retailPrice: n0('retailPrice'), costPrice: n0('costPrice'),
+      productType: sval('productType') || 'NORMAL', pricingMode: sval('pricingMode') || 'NORMAL',
+      supplierId: Number(sval('supplierId') || 0), brandId: Number(sval('brandId') || 0),
+      distributionMode: sval('distributionMode') || '', pinyinCode: sval('pinyinCode'), autoCode: sval('autoCode'),
+      origin: sval('origin'), purchaseUnit: sval('purchaseUnit'), wholesaleUnit: sval('wholesaleUnit'), shipUnit: sval('shipUnit'),
+      minPrice: n0('minPrice'), shipPrice: n0('shipPrice'),
+      ...switchPayload,
+      commissionMode: sval('commissionMode'), taxInRate: n0('taxInRate'), taxOutRate: n0('taxOutRate'),
+      promoPrice: n0('promoPrice'), promoCost: n0('promoCost'), promoStart: sval('promoStart'), promoEnd: sval('promoEnd'),
+      promoJointRate: n0('promoJointRate'), joinSpecialDiscount: q('joinSpecialDiscount')?.checked ? 1 : 0,
+      stockMin: n0('stockMin'), stockMax: n0('stockMax'), weight: n0('weight'), tareWeight: n0('tareWeight'),
+      packQty: n0('packQty'), shelfLifeValue: n0('shelfLifeValue'), shelfLifeUnit: sval('shelfLifeUnit'),
+      shelfNo: sval('shelfNo'), palletBase: n0('palletBase'), palletLayer: n0('palletLayer'), palletQty: n0('palletQty'),
+      wholesaleMinQty: n0('wholesaleMinQty'), description: sval('description'),
+      source: detail ? (detail.source || '手工新增') : '手工新增',
+      prices: { member, wholesale, ship: n0('shipPrice') },
+      barcodes, units, specs,
+      images: formImages.map((im) => (im.isNew
+        ? { filename: im.filename, data: im.data, isMain: !!im.isMain }
+        : { url: im.url || '', path: im.path || '', isMain: !!im.isMain, source: im.source || 'LOCAL', sortOrder: im.sortOrder })),
+    };
+    if (detail && detail.version) payload.version = Number(detail.version) || 1;
+    return payload;
+  }
+
+  async function renderApplyFormPage(menu) {
+    const content = document.getElementById('content');
+    const qp = new URLSearchParams(location.search);
+    const applyId = Number(qp.get('id') || 0);
+    const forcedReadonly = qp.get('readonly') === '1';
+    content.innerHTML = `<div class="page"><div class="panel"><div class="loading-block"><div class="spinner"></div>正在加载申请表单…</div></div></div>`;
+    let categories = [];
+    let detail = null;
+    try {
+      const cd = await api('/api/basedata/categories');
+      categories = cd.categories || [];
+      if (applyId) detail = await api(`/api/basedata/product-apply/${applyId}`);
+    } catch (err) {
+      content.innerHTML = `<div class="page"><div class="panel"><div class="loading-block" style="color:var(--red)">${esc(err.message)}</div></div></div>`;
+      return;
+    }
+    const p = detail || {};
+    const gv = (...keys) => {
+      for (const k of keys) {
+        if (p[k] !== undefined && p[k] !== null && p[k] !== '') return p[k];
+      }
+      return '';
+    };
+    const snake = (k) => k.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`);
+    const V = (key, def = '') => { const v = gv(key, snake(key)); return v === '' ? def : v; };
+    const prices = (detail && detail.prices) || {};
+    const member = prices.member || {};
+    const sw = {};
+    PRODUCT_SWITCHES.forEach(([k]) => {
+      sw[k] = detail ? Number(gv(k, snake(k))) === 1
+        : (['allowPromotion', 'allowPriceChange', 'allowOrderDiscount', 'allowGift', 'allowSale', 'manageStock', 'joinPoints'].includes(k) ? 1 : 0);
+    });
+    const barcodes = (detail && detail.barcodes) || [];
+    const units = (detail && detail.units) || [];
+    const specs = (detail && detail.specs) || [];
+    let formImages = ((detail && detail.images) || []).map((im) => ({
+      url: im.url || '', path: im.path || '',
+      filename: im.filename || (im.path ? String(im.path).split('/').pop() : '') || '',
+      isMain: !!(im.isMain ?? im.is_main), isNew: false,
+      source: im.source || 'LOCAL', sortOrder: im.sortOrder,
+    }));
+    if (formImages.length && !formImages.some((im) => im.isMain)) formImages[0].isMain = true;
+    const dt = (v) => String(v || '').replace(' ', 'T').slice(0, 16);
+    const catOptions = [];
+    const walk = (pid, depth) => categoryChildren(pid, categories).forEach((c) => {
+      catOptions.push({ v: c.id, t: `${'　'.repeat(depth)}[${c.category_code}]${c.category_name}` });
+      walk(c.id, depth + 1);
+    });
+    walk(0, 0);
+    const categorySelect = `<option value="0">请选择分类</option>${catOptions.map((o) => `<option value="${o.v}" ${Number(V('categoryId', 0)) === o.v ? 'selected' : ''}>${esc(o.t)}</option>`).join('')}`;
+    const isFree = !!sw.isFreePrice;
+    const applyStatus = detail ? detail.applyStatus : 'draft';
+    const readonly = forcedReadonly || !['draft', 'rejected'].includes(applyStatus);
+    const applyInfoHTML = detail ? `<div class="form-section-title">申请信息</div>
+      <div class="readonly-grid">
+        <div><span>申请单号</span><b>${esc(V('applyNo', '-'))}</b></div>
+        <div><span>申请状态</span><b>${applyStatusBadge(applyStatus)}</b></div>
+        <div><span>申请机构</span><b>${esc(V('storeName', '-'))}</b></div>
+        <div><span>申请人</span><b>${esc(V('applicant', '-'))}</b></div>
+        <div><span>申请时间</span><b>${esc(V('applyAt', '-'))}</b></div>
+        <div><span>审核人</span><b>${esc(V('auditor', '-'))}</b></div>
+        <div><span>审核时间</span><b>${esc(V('auditAt', '-'))}</b></div>
+        <div><span>生成商品</span><b>${V('productId') ? `#${V('productId')}` : '-'}</b></div>
+        ${V('rejectReason') ? `<div style="grid-column:1/-1"><span>驳回原因</span><b style="color:var(--red)">${esc(V('rejectReason'))}</b></div>` : ''}
+      </div>` : '';
+    const tab1 = `<div class="tab-pane active" data-pane="0">
+      ${applyInfoHTML}
+      <div class="form-section-title">基础信息</div>
+      <div class="form-grid-2">
+        ${pfField('商品编码', pfText('code', V('code'), { req: true, placeholder: '如 P0001' }), { req: true })}
+        ${pfField('商品名称', pfText('name', V('name'), { req: true }), { req: true })}
+        ${pfField('主条码', pfText('barcode', V('barcode')))}
+        ${pfField('品牌', pfText('brand', V('brand')))}
+        ${pfField('基本单位', pfText('unit', V('unit'), { req: true, placeholder: '个 / 盒 / 瓶' }), { req: true })}
+        ${pfField('规格描述', pfText('specText', V('specText'), { placeholder: '如 500ml' }))}
+        ${pfField('商品状态', pfSelect('status', PRODUCT_STATUS_META.map((m) => ({ v: m.v, t: m.text })), V('status', 2)))}
+        ${pfField('期初库存', pfText('initStock', V('initStock', 0), { num: true }))}
+      </div>
+      <div class="field"><label>分类 <span class="required">*</span></label>
+        <input class="input" id="pfCategoryFilter" placeholder="输入关键字过滤分类" autocomplete="off">
+        <select class="input" name="categoryId" data-required="1" style="margin-top:8px">${categorySelect}</select>
+        <div class="field-error"></div>
+      </div>
+      <div class="form-grid-2">
+        ${pfField('零售价', pfText('retailPrice', V('retailPrice'), { req: !isFree, num: true, placeholder: '0.00' }), { req: !isFree })}
+        ${pfField('进价', pfText('costPrice', V('costPrice'), { num: true, placeholder: '0.00' }))}
+        ${pfField('积分方式', pfSelect('pointsMode', [{ v: 'AMOUNT', t: '按金额' }, { v: 'QTY', t: '按数量' }], V('pointsMode', 'AMOUNT')))}
+        ${pfField('每单位积分值', pfText('pointsRate', V('pointsRate'), { num: true }))}
+      </div>
+      ${pfField('积分规则说明', pfText('pointsRemark', V('pointsRemark'), { placeholder: '如：每消费 1 元积 1 分' }))}
+      <div class="form-grid-2">
+        ${pfField('物流模式', pfSelect('logisticsMode', [{ v: 'CENTRAL', t: '统配' }, { v: 'DIRECT', t: '直配' }, { v: 'SELF', t: '自采' }, { v: 'CROSS', t: '越库' }], V('logisticsMode', 'CENTRAL')))}
+        ${pfField('存储方式', pfSelect('storageMode', [{ v: 'NORMAL', t: '常温' }, { v: 'COLD', t: '冷藏' }, { v: 'FROZEN', t: '冷冻' }], V('storageMode', 'NORMAL')))}
+      </div>
+      <div class="form-section-title">零售控制</div>
+      ${pfSwitchGrid(sw)}
+      <div class="form-section-title">价格体系</div>
+      ${pfPriceGrid(member, prices.wholesale)}
+    </div>`;
+    const tab2 = `<div class="tab-pane" data-pane="1">
+      <div class="form-section-title">一品多码</div>
+      <p class="muted" style="font-size:12px;margin:0 0 10px">辅助条码用于同一商品的多条码识别，需全局唯一。</p>
+      <div class="dyn-scroll"><table class="data dyn-table">
+        <thead><tr><th>辅助条码 <span class="required">*</span></th><th>备注</th><th class="t-right">操作</th></tr></thead>
+        <tbody id="pfBarcodeRows">${barcodes.map((b) => productBarcodeRow(b)).join('')}</tbody>
+      </table></div>
+      <button type="button" class="btn btn-secondary btn-sm" id="pfAddBarcode">${icon('plus')}添加条码</button>
+    </div>`;
+    const tab3 = `<div class="tab-pane" data-pane="2">
+      <div class="form-section-title">包装单位</div>
+      <p class="muted" style="font-size:12px;margin:0 0 10px">换算率相对基本单位，需大于 0；同一商品包装单位不可重复。</p>
+      <div class="dyn-scroll"><table class="data dyn-table">
+        <thead><tr><th>包装单位 <span class="required">*</span></th><th>包装条码</th><th>换算率 <span class="required">*</span></th><th>包装名称</th><th>包装自编码</th>
+          <th>包装进价</th><th>包装售价</th>${MEMBER_LEVELS.map((l) => `<th>${esc(l.name)}</th>`).join('')}<th>批发价</th><th class="t-right">操作</th></tr></thead>
+        <tbody id="pfUnitRows">${units.map((u) => productUnitRow(u)).join('')}</tbody>
+      </table></div>
+      <button type="button" class="btn btn-secondary btn-sm" id="pfAddUnit">${icon('plus')}添加包装单位</button>
+    </div>`;
+    const tab4 = `<div class="tab-pane" data-pane="3">
+      <div class="form-section-title">规格商品</div>
+      <p class="muted" style="font-size:12px;margin:0 0 10px">规格不绑定辅助条码与包装单位；默认规格有且仅有一条。</p>
+      <div class="dyn-scroll"><table class="data dyn-table">
+        <thead><tr><th>规格名称 <span class="required">*</span></th><th>规格条码</th><th>规格类型</th><th>零售价</th>
+          ${MEMBER_LEVELS.map((l) => `<th>${esc(l.name)}</th>`).join('')}<th>批发价</th><th>扣减比例</th><th>默认</th><th>状态</th><th class="t-right">操作</th></tr></thead>
+        <tbody id="pfSpecRows">${specs.map((s) => productSpecRow(s)).join('')}</tbody>
+      </table></div>
+      <button type="button" class="btn btn-secondary btn-sm" id="pfAddSpec">${icon('plus')}添加规格</button>
+    </div>`;
+    const tab5 = `<div class="tab-pane" data-pane="4">
+      <div class="form-section-title">商品图片</div>
+      <p class="muted" style="font-size:12px;margin:0 0 12px">最多 5 张，单张 ≤2MB，支持 jpg / jpeg / bmp / png。</p>
+      <div class="image-grid" id="pfImageGrid"></div>
+      <input type="file" id="pfImageInput" accept=".jpg,.jpeg,.bmp,.png,image/jpeg,image/png,image/bmp" multiple style="display:none">
+      <button type="button" class="btn btn-secondary btn-sm" id="pfAddImage">${icon('plus')}上传图片</button>
+    </div>`;
+    const tab6 = `<div class="tab-pane" data-pane="5">
+      <div class="form-section-title">营业设置</div>
+      <div class="form-grid-2">
+        ${pfField('提成方式', pfText('commissionMode', V('commissionMode')))}
+        ${pfField('进项税率（%）', pfText('taxInRate', V('taxInRate'), { num: true }))}
+        ${pfField('销项税率（%）', pfText('taxOutRate', V('taxOutRate'), { num: true }))}
+        ${pfField('促销联营扣率（%）', pfText('promoJointRate', V('promoJointRate'), { num: true }))}
+      </div>
+      <div class="form-section-title">促销信息</div>
+      <div class="form-grid-2">
+        ${pfField('促销价', pfText('promoPrice', V('promoPrice'), { num: true }))}
+        ${pfField('促销进价', pfText('promoCost', V('promoCost'), { num: true }))}
+        ${pfField('促销开始时间', `<input class="input" type="datetime-local" name="promoStart" value="${esc(dt(V('promoStart')))}">`)}
+        ${pfField('促销结束时间', `<input class="input" type="datetime-local" name="promoEnd" value="${esc(dt(V('promoEnd')))}">`)}
+      </div>
+      <label class="switch-item" style="margin-bottom:6px"><input type="checkbox" name="joinSpecialDiscount" ${Number(V('joinSpecialDiscount', 1)) === 1 ? 'checked' : ''}><span>参与特价折扣</span></label>
+      <div class="form-section-title">仓储与物理属性</div>
+      <div class="form-grid-2">
+        ${pfField('库存下限', pfText('stockMin', V('stockMin'), { num: true }))}
+        ${pfField('库存上限', pfText('stockMax', V('stockMax'), { num: true }))}
+        ${pfField('重量', pfText('weight', V('weight'), { num: true }))}
+        ${pfField('皮重', pfText('tareWeight', V('tareWeight'), { num: true }))}
+        ${pfField('包装数量', pfText('packQty', V('packQty'), { num: true }))}
+        ${pfField('保质期数值', pfText('shelfLifeValue', V('shelfLifeValue'), { num: true }))}
+        ${pfField('保质期单位', pfSelect('shelfLifeUnit', [{ v: 'DAY', t: '天' }, { v: 'MONTH', t: '月' }], V('shelfLifeUnit', 'DAY')))}
+        ${pfField('货架号', pfText('shelfNo', V('shelfNo')))}
+        ${pfField('托盘底数', pfText('palletBase', V('palletBase'), { num: true }))}
+        ${pfField('托盘层数', pfText('palletLayer', V('palletLayer'), { num: true }))}
+        ${pfField('托盘存数', pfText('palletQty', V('palletQty'), { num: true }))}
+        ${pfField('批发起订量', pfText('wholesaleMinQty', V('wholesaleMinQty'), { num: true }))}
+      </div>
+      ${pfField('产品说明', `<textarea class="input" name="description" rows="4" style="height:auto;padding:10px 12px">${esc(V('description'))}</textarea>`)}
+    </div>`;
+    const tabsHTML = PRODUCT_TABS.map((t, i) => `<button type="button" data-tab="${i}" class="${i === 0 ? 'active' : ''}">${esc(t)}</button>`).join('');
+    const canEdit = applyBtn('add') && !readonly;
+    content.innerHTML = `<div class="page">
+      <div class="page-head">
+        <div><button class="btn btn-link" id="pfBack">${icon('chevron', 'chev-l')}返回列表</button>
+          <div class="eyebrow" style="margin-top:8px">${esc(menu.group_name)} / 新品申请</div>
+          <h1>${readonly ? '查看申请' : (applyId ? '编辑申请' : '新增申请')}</h1>
+          <p>${applyId ? `申请单号：${esc(V('applyNo', '-'))} · ${readonly ? '只读查看，返回列表可执行审核/驳回' : '修改后保存为草稿，在列表批量提交审核'}` : '填写商品信息后保存为草稿，可在列表批量提交审核。'}</p></div>
+        <div class="head-actions">
+          ${canEdit && applyId ? `<button class="btn btn-secondary" id="pfClone">复制并新增</button>` : ''}
+          ${canEdit ? `<button class="btn btn-secondary" id="pfSaveContinue">保存并继续</button>` : ''}
+          ${canEdit ? `<button class="btn btn-primary" id="pfSave">${icon('check')}保存</button>` : ''}
+        </div>
+      </div>
+      <div class="panel" id="productFormRoot">
+        <div class="product-tabs" id="pfTabs">${tabsHTML}</div>
+        ${tab1}${tab2}${tab3}${tab4}${tab5}${tab6}
+      </div>
+    </div>`;
+    const root = document.getElementById('productFormRoot');
+    root._applyId = applyId;
+    root._detail = detail;
+    root._formImages = formImages;
+    root._panes = [...root.querySelectorAll('[data-pane]')];
+    root._dirty = false;
+    const tabBtns = [...root.querySelectorAll('#pfTabs [data-tab]')];
+    const panes = root._panes;
+    const activateTab = (i) => {
+      tabBtns.forEach((b) => b.classList.toggle('active', Number(b.dataset.tab) === i));
+      panes.forEach((pn) => pn.classList.toggle('active', Number(pn.dataset.pane) === i));
+    };
+    tabBtns.forEach((b) => b.addEventListener('click', () => activateTab(Number(b.dataset.tab))));
+    root.addEventListener('input', (e) => {
+      root._dirty = true;
+      const t = e.target;
+      if (t.matches('[data-num]')) {
+        const cleaned = t.value.replace(/[^\d.]/g, '').replace(/^(\d*\.?\d*).*$/, '$1');
+        if (cleaned !== t.value) t.value = cleaned;
+      }
+    });
+    root.addEventListener('change', () => { root._dirty = true; });
+    root.addEventListener('click', (e) => {
+      const rm = e.target.closest('[data-remove]');
+      if (rm) { rm.closest('tr')?.remove(); root._dirty = true; }
+    });
+    root.querySelector('#pfAddBarcode')?.addEventListener('click', () => {
+      root.querySelector('#pfBarcodeRows').insertAdjacentHTML('beforeend', productBarcodeRow({}));
+      root._dirty = true;
+    });
+    root.querySelector('#pfAddUnit')?.addEventListener('click', () => {
+      root.querySelector('#pfUnitRows').insertAdjacentHTML('beforeend', productUnitRow({}));
+      root._dirty = true;
+    });
+    root.querySelector('#pfAddSpec')?.addEventListener('click', () => {
+      root.querySelector('#pfSpecRows').insertAdjacentHTML('beforeend', productSpecRow({}));
+      root._dirty = true;
+    });
+    const catFilter = root.querySelector('#pfCategoryFilter');
+    const catSel = root.querySelector('[name="categoryId"]');
+    catFilter?.addEventListener('input', () => {
+      const qv = catFilter.value.trim().toLowerCase();
+      [...catSel.options].forEach((o, i) => { if (i > 0) o.hidden = !!qv && !o.textContent.toLowerCase().includes(qv); });
+    });
+    const freeBox = root.querySelector('[name="isFreePrice"]');
+    const retailInput = root.querySelector('[name="retailPrice"]');
+    const syncFree = () => {
+      if (!retailInput) return;
+      if (freeBox && freeBox.checked) retailInput.removeAttribute('data-required');
+      else retailInput.setAttribute('data-required', '1');
+    };
+    freeBox?.addEventListener('change', syncFree);
+    const manageBox = root.querySelector('[name="manageStock"]');
+    const syncStock = () => {
+      const on = manageBox ? manageBox.checked : true;
+      ['stockMin', 'stockMax'].forEach((n) => {
+        const el = root.querySelector(`[name="${n}"]`);
+        if (el) el.disabled = !on || readonly;
+      });
+    };
+    manageBox?.addEventListener('change', syncStock);
+    const barcodeInput = root.querySelector('[name="barcode"]');
+    let bcTimer;
+    barcodeInput?.addEventListener('blur', () => {
+      const val = barcodeInput.value.trim();
+      if (!val) return;
+      clearTimeout(bcTimer);
+      bcTimer = setTimeout(async () => {
+        try {
+          const r = await api(`/api/basedata/product-apply/barcode-check?barcode=${encodeURIComponent(val)}&excludeApplyId=${root._applyId || 0}`);
+          if (r.duplicate) toast('该条码在正式档案或待审核申请中已存在', 'error');
+        } catch (e) { /* ignore precheck error */ }
+      }, 200);
+    });
+    const imageGrid = root.querySelector('#pfImageGrid');
+    const ensureMain = () => { if (formImages.length && !formImages.some((im) => im.isMain)) formImages[0].isMain = true; };
+    const renderImages = () => {
+      imageGrid.innerHTML = formImages.length ? formImages.map((im, i) => `
+        <div class="image-item">
+          <img src="${esc(productImageSrc(im, root._applyId))}" alt="${esc(im.filename || '商品图片')}">
+          <button type="button" class="image-remove" data-img-remove="${i}" title="删除">×</button>
+          <label class="image-main"><input type="radio" name="imgMain" data-img-main="${i}" ${im.isMain ? 'checked' : ''}>主图</label>
+        </div>`).join('') : '<div class="pos-cart-empty" style="grid-column:1/-1;border:1px dashed var(--line-strong);border-radius:10px">暂未上传图片</div>';
+    };
+    renderImages();
+    imageGrid.addEventListener('click', (e) => {
+      const rm = e.target.closest('[data-img-remove]');
+      if (!rm) return;
+      formImages.splice(Number(rm.dataset.imgRemove), 1);
+      ensureMain();
+      renderImages();
+      root._dirty = true;
+    });
+    imageGrid.addEventListener('change', (e) => {
+      if (!e.target.matches('[data-img-main]')) return;
+      const idx = Number(e.target.dataset.imgMain);
+      formImages.forEach((im, i) => { im.isMain = i === idx; });
+      renderImages();
+      root._dirty = true;
+    });
+    const imageInput = root.querySelector('#pfImageInput');
+    root.querySelector('#pfAddImage')?.addEventListener('click', () => imageInput.click());
+    imageInput?.addEventListener('change', async () => {
+      const files = [...imageInput.files];
+      imageInput.value = '';
+      for (const file of files) {
+        if (formImages.length >= 5) { toast('最多上传 5 张图片', 'error'); break; }
+        const ext = (file.name.split('.').pop() || '').toLowerCase();
+        if (!['jpg', 'jpeg', 'bmp', 'png'].includes(ext)) { toast(`${file.name} 格式不支持`, 'error'); continue; }
+        if (file.size > 2 * 1024 * 1024) { toast(`${file.name} 超过 2MB`, 'error'); continue; }
+        const data = await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.readAsDataURL(file);
+        });
+        formImages.push({ filename: file.name, data, isMain: formImages.length === 0, isNew: true });
+      }
+      root._dirty = true;
+      renderImages();
+    });
+    if (readonly) {
+      root.querySelectorAll('input, select, textarea').forEach((el) => { el.disabled = true; });
+      ['#pfAddBarcode', '#pfAddUnit', '#pfAddSpec', '#pfAddImage'].forEach((sel) => {
+        const b = root.querySelector(sel); if (b) b.style.display = 'none';
+      });
+      root.querySelectorAll('[data-remove]').forEach((b) => { b.style.display = 'none'; });
+      root.querySelectorAll('.image-remove').forEach((b) => { b.style.display = 'none'; });
+    } else {
+      syncStock();
+    }
+    const leave = () => {
+      if (root._dirty && !window.confirm('有未保存的内容，确认离开？')) return;
+      goApplyList();
+    };
+    document.getElementById('pfBack')?.addEventListener('click', leave);
+    document.getElementById('pfSave')?.addEventListener('click', () => saveApplyForm(root, 'save'));
+    document.getElementById('pfSaveContinue')?.addEventListener('click', () => saveApplyForm(root, 'continue'));
+    document.getElementById('pfClone')?.addEventListener('click', () => saveApplyForm(root, 'clone'));
+  }
+
+  async function saveApplyForm(root, mode) {
+    const payload = collectApplyPayload(root, root._detail, root._formImages, root._panes);
+    if (!payload) return;
+    payload.submit = false;
+    const applyId = root._applyId;
+    const isNew = !applyId;
+    const url = isNew ? '/api/basedata/product-apply' : `/api/basedata/product-apply/${applyId}`;
+    const method = isNew ? 'POST' : 'PUT';
+    const btnId = mode === 'continue' ? 'pfSaveContinue' : mode === 'clone' ? 'pfClone' : 'pfSave';
+    const btn = document.getElementById(btnId);
+    if (btn) btn.disabled = true;
+    try {
+      const resp = await api(url, { method, body: JSON.stringify(payload) });
+      if (mode === 'clone') {
+        const cloned = await api(`/api/basedata/product-apply/${resp.applyId}/clone`, { method: 'POST' });
+        toast('已复制为新申请草稿');
+        openApplyFormPage(cloned.applyId);
+        return;
+      }
+      if (mode === 'continue') {
+        const q = (n) => root.querySelector(`[name="${n}"]`);
+        ['code', 'name', 'barcode', 'specText', 'retailPrice', 'costPrice', 'autoCode', 'pinyinCode', 'initStock'].forEach((n) => {
+          const el = q(n); if (el) el.value = n === 'initStock' ? '0' : '';
+        });
+        root.querySelectorAll('#pfBarcodeRows, #pfUnitRows, #pfSpecRows').forEach((tb) => { tb.innerHTML = ''; });
+        root._formImages.length = 0;
+        root.querySelector('#pfImageGrid').innerHTML = '<div class="pos-cart-empty" style="grid-column:1/-1;border:1px dashed var(--line-strong);border-radius:10px">暂未上传图片</div>';
+        root._applyId = 0;
+        root._detail = null;
+        root._dirty = false;
+        history.replaceState({}, '', '/basedata/product/new-apply/form');
+        toast('已保存为草稿，可继续录入下一条');
+        if (btn) btn.disabled = false;
+        return;
+      }
+      root._applyId = resp.applyId;
+      root._detail = resp;
+      root._dirty = false;
+      if (isNew) history.replaceState({}, '', `/basedata/product/new-apply/form?id=${resp.applyId}`);
+      toast('已保存为草稿');
+      if (btn) btn.disabled = false;
+    } catch (e) {
+      toast(e.message, 'error');
+      if (btn) btn.disabled = false;
+    }
   }
 
 

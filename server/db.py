@@ -209,6 +209,32 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_brand_code ON sys_brand(brand_code);
 """
 
 
+PRODUCT_APPLY_SCHEMA = """
+CREATE TABLE IF NOT EXISTS biz_product_apply (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  apply_no TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'draft',
+  store_id INTEGER DEFAULT 0, store_name TEXT DEFAULT '',
+  code TEXT DEFAULT '', name TEXT DEFAULT '', barcode TEXT DEFAULT '', auto_code TEXT DEFAULT '',
+  pinyin_code TEXT DEFAULT '', category_id INTEGER DEFAULT 0, category_name TEXT DEFAULT '',
+  product_type TEXT DEFAULT 'NORMAL', pricing_mode TEXT DEFAULT 'NORMAL',
+  unit TEXT DEFAULT '', spec_text TEXT DEFAULT '', brand_id INTEGER DEFAULT 0, brand_name TEXT DEFAULT '',
+  supplier_id INTEGER DEFAULT 0, supplier_name TEXT DEFAULT '', distribution_mode TEXT DEFAULT 'SELF',
+  cost_price REAL DEFAULT 0, retail_price REAL DEFAULT 0, min_price REAL DEFAULT 0, ship_price REAL DEFAULT 0,
+  member1_price REAL DEFAULT 0, member2_price REAL DEFAULT 0, member3_price REAL DEFAULT 0,
+  wholesale1_price REAL DEFAULT 0, wholesale2_price REAL DEFAULT 0, wholesale3_price REAL DEFAULT 0,
+  product_status INTEGER DEFAULT 2, source TEXT DEFAULT '手工新增', reject_reason TEXT DEFAULT '',
+  product_id INTEGER DEFAULT 0, applicant TEXT DEFAULT '', apply_at TEXT DEFAULT '',
+  auditor TEXT DEFAULT '', audit_at TEXT DEFAULT '', form_data TEXT DEFAULT '{}',
+  version INTEGER DEFAULT 1, deleted INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT '', updated_at TEXT DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_apply_no ON biz_product_apply(apply_no);
+CREATE INDEX IF NOT EXISTS idx_apply_status ON biz_product_apply(status);
+CREATE INDEX IF NOT EXISTS idx_apply_store ON biz_product_apply(store_id);
+CREATE INDEX IF NOT EXISTS idx_apply_barcode ON biz_product_apply(barcode);
+"""
+
+
 def now_cn() -> datetime:
     return datetime.now(ZoneInfo("Asia/Shanghai")).replace(tzinfo=None)
 
@@ -263,6 +289,7 @@ def init():
     for tno in tenant_nos:
         conn = connect(tenant_db_path(tno))
         conn.executescript(TENANT_SCHEMA)
+        conn.executescript(PRODUCT_APPLY_SCHEMA)
         _ensure_store_columns(conn)
         _ensure_product_columns(conn)
         _ensure_master_seeds(conn)
@@ -339,6 +366,7 @@ def create_tenant(tenant_no, tenant_name, contact_name, contact_phone, industry,
 def provision_tenant(tenant_id, tenant_no, tenant_name, admin_username, admin_password, first_store_name):
     conn = connect(tenant_db_path(tenant_no))
     conn.executescript(TENANT_SCHEMA)
+    conn.executescript(PRODUCT_APPLY_SCHEMA)
     _ensure_store_columns(conn)
     _ensure_product_columns(conn)
     for code, meta in ROLES.items():
@@ -2876,14 +2904,14 @@ def product_image_file(tenant_no, product_id, filename):
     return target.read_bytes(), content_type
 
 
-def create_product(tenant_no, payload, username=""):
+def create_product(tenant_no, payload, username="", audit_status=0, audit_by="", audit_at=""):
     conn = connect(tenant_db_path(tenant_no))
     try:
         prepared = _prepare_product(conn, payload, exclude_id=0)
         now = fmt(now_cn())
         values = dict(prepared["main"])
         values.update({
-            "audit_status": 0, "audit_remark": "", "audit_by": "", "audit_at": "",
+            "audit_status": audit_status, "audit_remark": "", "audit_by": audit_by, "audit_at": audit_at,
             "creator": username or "系统", "created_at": now,
             "updater": "", "updated_at": "",
             "source": _text(payload, "source", "手工新增") or "手工新增",
@@ -3139,4 +3167,486 @@ def export_products(tenant_no, **filters):
             PRODUCT_STATUS_LABEL.get(item["status"], ""), AUDIT_STATUS_LABEL.get(item["auditStatus"], ""),
             item["stock"], item["createdAt"],
         ])
+    return {"headers": headers, "rows": rows}
+
+
+# ===== 新品申请 =====
+APPLY_STATUS_META = [
+    {"v": "draft", "text": "待提交", "color": "#64748b"},
+    {"v": "pending", "text": "待审核", "color": "#c2410c"},
+    {"v": "approved", "text": "已审核", "color": "#15803d"},
+    {"v": "rejected", "text": "已驳回", "color": "#be185d"},
+]
+APPLY_STATUS_LABEL = {m["v"]: m["text"] for m in APPLY_STATUS_META}
+APPLY_LIST_COLUMNS = """id,apply_no,status,store_id,store_name,code,name,barcode,auto_code,pinyin_code,
+    category_name,unit,spec_text,brand_name,supplier_name,cost_price,retail_price,member1_price,
+    ship_price,wholesale1_price,source,applicant,apply_at,auditor,audit_at,product_id,created_at"""
+
+
+def _gen_apply_no(conn):
+    prefix = "AP" + now_cn().strftime("%Y%m%d")
+    row = conn.execute("SELECT apply_no FROM biz_product_apply WHERE apply_no LIKE ? ORDER BY apply_no DESC LIMIT 1",
+                       (prefix + "%",)).fetchone()
+    seq = 1
+    if row and row["apply_no"]:
+        try:
+            seq = int(str(row["apply_no"])[len(prefix):]) + 1
+        except ValueError:
+            seq = 1
+    return f"{prefix}{seq:04d}"
+
+
+def _write_apply_image_file(tenant_no, apply_id, filename, data_url):
+    ext = Path(str(filename or "")).suffix.lower().lstrip(".")
+    if ext not in ALLOWED_IMAGE_EXTS:
+        raise ValueError("仅支持 jpg/jpeg/bmp/png 格式图片")
+    raw = str(data_url or "")
+    if raw.startswith("data:"):
+        raw = raw.split(",", 1)[1] if "," in raw else ""
+    try:
+        content = base64.b64decode(raw, validate=True)
+    except Exception:
+        raise ValueError("图片数据不是合法的 base64")
+    if not content:
+        raise ValueError("图片内容为空")
+    if len(content) > 2 * 1024 * 1024:
+        raise ValueError("图片大小不能超过 2MB")
+    folder = UPLOAD_ROOT / tenant_no / "applies" / str(apply_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    name = f"{uuid.uuid4().hex}.{ext}"
+    (folder / name).write_bytes(content)
+    path = f"data/uploads/{tenant_no}/applies/{apply_id}/{name}"
+    url = f"/api/files/applies/{tenant_no}/{apply_id}/{name}"
+    return name, path, url
+
+
+def _persist_apply_images(tenant_no, apply_id, images):
+    out = []
+    for idx, item in enumerate(images or []):
+        item = item or {}
+        data = str(item.get("data") or "")
+        url = str(item.get("url") or "")
+        path = str(item.get("path") or "")
+        filename = str(item.get("filename") or "")
+        if data:
+            filename, path, url = _write_apply_image_file(tenant_no, apply_id, filename or "image.png", data)
+        if not url and not path:
+            continue
+        if url and not url.startswith("/") and not url.startswith("http"):
+            url = "/" + url
+        out.append({
+            "url": url, "path": path,
+            "filename": filename or (path.split("/")[-1] if path else ""),
+            "isMain": 1 if _flag(item.get("isMain"), 0) else 0,
+            "source": str(item.get("source") or "LOCAL"),
+            "sortOrder": idx,
+        })
+    if len(out) > 5:
+        raise ValueError("单商品最多上传 5 张图片")
+    if out and not any(i["isMain"] for i in out):
+        out[0]["isMain"] = 1
+    seen_main = False
+    for im in out:
+        if im["isMain"]:
+            if seen_main:
+                im["isMain"] = 0
+            seen_main = True
+    return out
+
+
+def apply_image_file(tenant_no, apply_id, filename):
+    name = Path(str(filename or "")).name
+    if not name or name != str(filename) or ".." in name:
+        raise ValueError("图片不存在")
+    folder = (UPLOAD_ROOT / tenant_no / "applies" / str(apply_id)).resolve()
+    target = (folder / name).resolve()
+    if not target.is_relative_to(folder) or not target.is_file():
+        raise ValueError("图片不存在")
+    ext = target.suffix.lower().lstrip(".")
+    content_type = IMAGE_MIME.get(ext, mimetypes.guess_type(target.name)[0] or "application/octet-stream")
+    return target.read_bytes(), content_type
+
+
+def _check_apply_barcode_unique(conn, barcode, exclude_apply_id=0):
+    barcode = (barcode or "").strip()
+    if not barcode:
+        return True
+    try:
+        _check_barcode_unique(conn, barcode, exclude_product_id=0)
+    except ValueError:
+        return False
+    row = conn.execute(
+        "SELECT 1 FROM biz_product_apply WHERE deleted=0 AND status<>'rejected' AND id<>? AND barcode=? LIMIT 1",
+        (exclude_apply_id, barcode)).fetchone()
+    return not row
+
+
+def _apply_form_to_row_values(conn, prepared, payload):
+    main = prepared["main"]
+    prices = prepared.get("prices") or {}
+    member = prices.get("member") or {}
+    wholesale = prices.get("wholesale") or {}
+    supplier_name = ""
+    if main.get("supplier_id"):
+        row = conn.execute("SELECT supplier_name FROM sys_supplier WHERE id=?", (main["supplier_id"],)).fetchone()
+        supplier_name = row["supplier_name"] if row else ""
+    brand_name = ""
+    if main.get("brand_id"):
+        row = conn.execute("SELECT brand_name FROM sys_brand WHERE id=?", (main["brand_id"],)).fetchone()
+        brand_name = row["brand_name"] if row else ""
+    return {
+        "code": main["code"], "name": main["name"], "barcode": main.get("barcode", ""),
+        "auto_code": main.get("auto_code", ""), "pinyin_code": main.get("pinyin_code", ""),
+        "category_id": main["category_id"], "category_name": main.get("category", ""),
+        "product_type": main.get("product_type", "NORMAL"), "pricing_mode": main.get("pricing_mode", "NORMAL"),
+        "unit": main.get("unit", ""), "spec_text": main.get("spec_text", ""),
+        "brand_id": main.get("brand_id", 0), "brand_name": brand_name,
+        "supplier_id": main.get("supplier_id", 0), "supplier_name": supplier_name,
+        "distribution_mode": main.get("distribution_mode", "SELF"),
+        "cost_price": main.get("cost", 0), "retail_price": main.get("price", 0),
+        "min_price": main.get("min_price", 0), "ship_price": main.get("ship_price", 0),
+        "member1_price": _num(member.get("MEMBER1", 0), "会员价1"),
+        "member2_price": _num(member.get("MEMBER2", 0), "会员价2"),
+        "member3_price": _num(member.get("MEMBER3", 0), "会员价3"),
+        "wholesale1_price": _num(wholesale.get("WHOLESALE1", 0), "批发价1"),
+        "wholesale2_price": _num(wholesale.get("WHOLESALE2", 0), "批发价2"),
+        "wholesale3_price": _num(wholesale.get("WHOLESALE3", 0), "批发价3"),
+        "product_status": main.get("status", 2), "source": _text(payload, "source", "手工新增") or "手工新增",
+    }
+
+
+def create_product_apply(tenant_no, payload, username, store_id=0, store_name="", submit=False):
+    if not isinstance(payload, dict):
+        raise ValueError("请求参数不合法")
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        prepared = _prepare_product(conn, payload, 0)
+        barcode = prepared["main"].get("barcode", "")
+        if submit and not _check_apply_barcode_unique(conn, barcode, 0):
+            raise ValueError("商品条码在正式档案或待审核申请中已存在，请修改后提交")
+        ts = fmt(now_cn())
+        vals = _apply_form_to_row_values(conn, prepared, payload)
+        form = dict(payload)
+        form["images"] = []
+        cols = ["apply_no", "status", "store_id", "store_name", "code", "name", "barcode", "auto_code", "pinyin_code",
+                "category_id", "category_name", "product_type", "pricing_mode", "unit", "spec_text", "brand_id", "brand_name",
+                "supplier_id", "supplier_name", "distribution_mode", "cost_price", "retail_price", "min_price", "ship_price",
+                "member1_price", "member2_price", "member3_price", "wholesale1_price", "wholesale2_price", "wholesale3_price",
+                "product_status", "source", "reject_reason", "product_id", "applicant", "apply_at", "auditor", "audit_at",
+                "form_data", "version", "deleted", "created_at", "updated_at"]
+        row_values = (_gen_apply_no(conn), "pending" if submit else "draft", store_id, store_name,
+                      vals["code"], vals["name"], vals["barcode"], vals["auto_code"], vals["pinyin_code"],
+                      vals["category_id"], vals["category_name"], vals["product_type"], vals["pricing_mode"],
+                      vals["unit"], vals["spec_text"], vals["brand_id"], vals["brand_name"],
+                      vals["supplier_id"], vals["supplier_name"], vals["distribution_mode"],
+                      vals["cost_price"], vals["retail_price"], vals["min_price"], vals["ship_price"],
+                      vals["member1_price"], vals["member2_price"], vals["member3_price"],
+                      vals["wholesale1_price"], vals["wholesale2_price"], vals["wholesale3_price"],
+                      vals["product_status"], vals["source"], "", 0,
+                      username, (ts if submit else ""), "", "", json.dumps(form, ensure_ascii=False), 1, 0, ts, ts)
+        assert len(row_values) == len(cols), f"apply insert 列值不匹配 {len(cols)} vs {len(row_values)}"
+        cur = conn.execute(f"INSERT INTO biz_product_apply ({','.join(cols)}) VALUES ({','.join(['?'] * len(cols))})",
+                           row_values)
+        apply_id = cur.lastrowid
+        form["images"] = _persist_apply_images(tenant_no, apply_id, payload.get("images", []))
+        conn.execute("UPDATE biz_product_apply SET form_data=? WHERE id=?",
+                     (json.dumps(form, ensure_ascii=False), apply_id))
+        conn.commit()
+        log(tenant_no, 0, 0, username, "PRODUCT_APPLY_CREATED",
+            f"新建新品申请 {vals['name']}（{'提交' if submit else '暂存'}）", "")
+        return get_product_apply(tenant_no, apply_id)
+    finally:
+        conn.close()
+
+
+def update_product_apply(tenant_no, apply_id, payload, username, submit=False):
+    if not isinstance(payload, dict):
+        raise ValueError("请求参数不合法")
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        row = conn.execute("SELECT * FROM biz_product_apply WHERE id=? AND deleted=0", (apply_id,)).fetchone()
+        if not row:
+            raise ValueError("申请记录不存在")
+        if row["status"] not in ("draft", "rejected"):
+            raise ValueError("当前状态不允许编辑")
+        expect_version = int(payload.get("version") or 0)
+        if expect_version and int(row["version"]) != expect_version:
+            raise OptimisticLockError("申请已被他人修改，请刷新后重试")
+        prepared = _prepare_product(conn, payload, 0)
+        barcode = prepared["main"].get("barcode", "")
+        if submit and not _check_apply_barcode_unique(conn, barcode, apply_id):
+            raise ValueError("商品条码在正式档案或待审核申请中已存在，请修改后提交")
+        vals = _apply_form_to_row_values(conn, prepared, payload)
+        images = _persist_apply_images(tenant_no, apply_id, payload.get("images", []))
+        form = dict(payload)
+        form["images"] = images
+        ts = fmt(now_cn())
+        conn.execute(
+            """UPDATE biz_product_apply SET
+               code=?,name=?,barcode=?,auto_code=?,pinyin_code=?,category_id=?,category_name=?,
+               product_type=?,pricing_mode=?,unit=?,spec_text=?,brand_id=?,brand_name=?,
+               supplier_id=?,supplier_name=?,distribution_mode=?,cost_price=?,retail_price=?,min_price=?,ship_price=?,
+               member1_price=?,member2_price=?,member3_price=?,wholesale1_price=?,wholesale2_price=?,wholesale3_price=?,
+               product_status=?,source=?,form_data=?,version=version+1,updated_at=?,
+               status=CASE WHEN ? THEN 'pending' ELSE status END,
+               applicant=CASE WHEN ?='' THEN applicant ELSE ? END,
+               apply_at=CASE WHEN ? THEN ? ELSE apply_at END,
+               reject_reason=CASE WHEN ? THEN '' ELSE reject_reason END
+               WHERE id=?""",
+            (vals["code"], vals["name"], vals["barcode"], vals["auto_code"], vals["pinyin_code"],
+             vals["category_id"], vals["category_name"], vals["product_type"], vals["pricing_mode"],
+             vals["unit"], vals["spec_text"], vals["brand_id"], vals["brand_name"],
+             vals["supplier_id"], vals["supplier_name"], vals["distribution_mode"],
+             vals["cost_price"], vals["retail_price"], vals["min_price"], vals["ship_price"],
+             vals["member1_price"], vals["member2_price"], vals["member3_price"],
+             vals["wholesale1_price"], vals["wholesale2_price"], vals["wholesale3_price"],
+             vals["product_status"], vals["source"], json.dumps(form, ensure_ascii=False), ts,
+             1 if submit else 0, username, username, 1 if submit else 0, ts, 1 if submit else 0, apply_id))
+        conn.commit()
+        log(tenant_no, 0, 0, username, "PRODUCT_APPLY_UPDATED",
+            f"编辑新品申请 #{apply_id}（{'提交' if submit else '保存'}）", "")
+        return get_product_apply(tenant_no, apply_id)
+    finally:
+        conn.close()
+
+
+def get_product_apply(tenant_no, apply_id):
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        row = conn.execute("SELECT * FROM biz_product_apply WHERE id=? AND deleted=0", (apply_id,)).fetchone()
+        if not row:
+            raise ValueError("申请记录不存在")
+        form = json.loads(row["form_data"] or "{}")
+        form.update({
+            "applyId": row["id"], "applyNo": row["apply_no"], "applyStatus": row["status"],
+            "rejectReason": row["reject_reason"], "applicant": row["applicant"], "applyAt": row["apply_at"],
+            "auditor": row["auditor"], "auditAt": row["audit_at"], "productId": row["product_id"],
+            "storeId": row["store_id"], "storeName": row["store_name"],
+            "createdAt": row["created_at"], "updatedAt": row["updated_at"], "version": row["version"],
+        })
+        form.setdefault("prices", _empty_prices())
+        form.setdefault("barcodes", [])
+        form.setdefault("units", [])
+        form.setdefault("specs", [])
+        form.setdefault("images", [])
+        form.setdefault("extra", {})
+        return form
+    finally:
+        conn.close()
+
+
+def _apply_camel(row):
+    return {
+        "id": row["id"], "applyNo": row["apply_no"], "applyStatus": row["status"],
+        "storeId": row["store_id"], "storeName": row["store_name"], "code": row["code"], "name": row["name"],
+        "barcode": row["barcode"], "autoCode": row["auto_code"], "unit": row["unit"], "specText": row["spec_text"],
+        "categoryName": row["category_name"], "brandName": row["brand_name"], "supplierName": row["supplier_name"],
+        "costPrice": row["cost_price"], "retailPrice": row["retail_price"], "memberPrice": row["member1_price"],
+        "shipPrice": row["ship_price"], "wholesalePrice": row["wholesale1_price"], "source": row["source"],
+        "applicant": row["applicant"], "applyAt": row["apply_at"], "auditor": row["auditor"], "auditAt": row["audit_at"],
+        "productId": row["product_id"], "createdAt": row["created_at"],
+        "statusText": APPLY_STATUS_LABEL.get(row["status"], row["status"]),
+        "statusColor": next((m["color"] for m in APPLY_STATUS_META if m["v"] == row["status"]), "#94a3b8"),
+    }
+
+
+def list_product_applies(tenant_no, keyword="", store_ids=None, status=None, start_time=None, end_time=None,
+                         page=1, page_size=20, sort="apply_at", order="desc"):
+    page = max(1, int(page or 1))
+    page_size = max(1, min(200, int(page_size or 20)))
+    sort_map = {"barcode": "barcode", "autoCode": "auto_code", "auto_code": "auto_code",
+                "auditAt": "audit_at", "audit_at": "audit_at", "applyAt": "apply_at", "apply_at": "apply_at",
+                "unit": "unit", "specText": "spec_text", "spec_text": "spec_text", "createdAt": "created_at",
+                "created_at": "created_at"}
+    col = sort_map.get(sort, "apply_at")
+    order = "ASC" if str(order).lower() == "asc" else "DESC"
+    where = ["deleted=0"]
+    args = []
+    if store_ids:
+        where.append(f"store_id IN ({','.join('?' * len(store_ids))})")
+        args.extend(store_ids)
+    elif store_ids is not None:
+        where.append("0")
+    keyword = (keyword or "").strip()
+    if keyword:
+        where.append("(barcode LIKE ? OR name LIKE ? OR pinyin_code LIKE ? OR auto_code LIKE ? OR code LIKE ?)")
+        args.extend([f"%{keyword}%"] * 5)
+    if status:
+        where.append("status=?")
+        args.append(status)
+    if start_time:
+        where.append("COALESCE(NULLIF(apply_at,''),created_at)>=?")
+        args.append(start_time)
+    if end_time:
+        where.append("COALESCE(NULLIF(apply_at,''),created_at)<=?")
+        args.append(end_time + " 23:59:59" if len(str(end_time)) <= 10 else end_time)
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        total = conn.execute(f"SELECT COUNT(*) c FROM biz_product_apply WHERE {' AND '.join(where)}", args).fetchone()["c"]
+        rows = conn.execute(
+            f"SELECT {APPLY_LIST_COLUMNS} FROM biz_product_apply WHERE {' AND '.join(where)} "
+            f"ORDER BY {col} {order}, id DESC LIMIT ? OFFSET ?",
+            args + [page_size, (page - 1) * page_size]).fetchall()
+        return {"items": [_apply_camel(r) for r in rows], "total": total, "page": page, "pageSize": page_size}
+    finally:
+        conn.close()
+
+
+def submit_product_applies(tenant_no, ids, username):
+    ids = [int(i) for i in (ids or []) if i]
+    if not ids:
+        raise ValueError("请选择要提交的数据")
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        updated, failed = 0, []
+        for aid in ids:
+            row = conn.execute("SELECT id,name,status,barcode FROM biz_product_apply WHERE id=? AND deleted=0",
+                               (aid,)).fetchone()
+            if not row:
+                failed.append({"id": aid, "error": "记录不存在"})
+                continue
+            if row["status"] not in ("draft", "rejected"):
+                failed.append({"id": aid, "error": f"{row['name']} 当前状态不允许提交"})
+                continue
+            if not _check_apply_barcode_unique(conn, row["barcode"], aid):
+                failed.append({"id": aid, "error": f"{row['name']} 条码已存在，无法提交"})
+                continue
+            ts = fmt(now_cn())
+            conn.execute("UPDATE biz_product_apply SET status='pending',applicant=?,apply_at=?,updated_at=? WHERE id=?",
+                         (username, ts, ts, aid))
+            updated += 1
+        conn.commit()
+        if updated:
+            log(tenant_no, 0, 0, username, "PRODUCT_APPLY_SUBMIT", f"提交 {updated} 条新品申请", "")
+        return {"updated": updated, "failed": failed}
+    finally:
+        conn.close()
+
+
+def audit_product_applies(tenant_no, ids, username):
+    ids = [int(i) for i in (ids or []) if i]
+    if not ids:
+        raise ValueError("请选择要审核的数据")
+    conn = connect(tenant_db_path(tenant_no))
+    approved, failed, product_ids = 0, [], []
+    try:
+        for aid in ids:
+            row = conn.execute("SELECT id,name,status,form_data FROM biz_product_apply WHERE id=? AND deleted=0",
+                               (aid,)).fetchone()
+            if not row:
+                failed.append({"id": aid, "error": "记录不存在"})
+                continue
+            if row["status"] != "pending":
+                failed.append({"id": aid, "error": f"{row['name']} 非待审核状态"})
+                continue
+            try:
+                form = json.loads(row["form_data"] or "{}")
+                form["status"] = 1
+                form["audit_status"] = 1
+                form["source"] = "新品申请"
+                ts = fmt(now_cn())
+                product = create_product(tenant_no, form, username, audit_status=1, audit_by=username, audit_at=ts)
+                pid = product["id"]
+                product_ids.append(pid)
+                conn.execute("UPDATE biz_product_apply SET status='approved',product_id=?,auditor=?,audit_at=?,updated_at=? WHERE id=?",
+                             (pid, username, ts, ts, aid))
+                conn.commit()
+                approved += 1
+            except Exception as e:
+                conn.rollback()
+                failed.append({"id": aid, "error": str(e)})
+        if approved:
+            log(tenant_no, 0, 0, username, "PRODUCT_APPLY_AUDIT",
+                f"审核通过 {approved} 条，生成商品 {product_ids}", "")
+        return {"approved": approved, "failed": failed, "productIds": product_ids}
+    finally:
+        conn.close()
+
+
+def reject_product_applies(tenant_no, ids, reason, username):
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValueError("请填写驳回原因")
+    ids = [int(i) for i in (ids or []) if i]
+    if not ids:
+        raise ValueError("请选择要驳回的数据")
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        updated, failed = 0, []
+        ts = fmt(now_cn())
+        for aid in ids:
+            row = conn.execute("SELECT id,name,status FROM biz_product_apply WHERE id=? AND deleted=0", (aid,)).fetchone()
+            if not row:
+                failed.append({"id": aid, "error": "记录不存在"})
+                continue
+            if row["status"] != "pending":
+                failed.append({"id": aid, "error": f"{row['name']} 非待审核状态"})
+                continue
+            conn.execute("UPDATE biz_product_apply SET status='rejected',reject_reason=?,auditor=?,audit_at=?,updated_at=? WHERE id=?",
+                         (reason, username, ts, ts, aid))
+            updated += 1
+        conn.commit()
+        if updated:
+            log(tenant_no, 0, 0, username, "PRODUCT_APPLY_REJECT", f"驳回 {updated} 条新品申请", "")
+        return {"updated": updated, "failed": failed}
+    finally:
+        conn.close()
+
+
+def delete_product_apply(tenant_no, apply_id, username):
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        row = conn.execute("SELECT id,name,status FROM biz_product_apply WHERE id=? AND deleted=0", (apply_id,)).fetchone()
+        if not row:
+            raise ValueError("申请记录不存在")
+        if row["status"] not in ("draft", "rejected"):
+            raise ValueError("已提交或已审核的申请不可删除")
+        conn.execute("UPDATE biz_product_apply SET deleted=1,updated_at=? WHERE id=?", (fmt(now_cn()), apply_id))
+        conn.commit()
+        log(tenant_no, 0, 0, username, "PRODUCT_APPLY_DELETED", f"删除新品申请 #{apply_id} {row['name']}", "")
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
+def clone_product_apply(tenant_no, apply_id, username, store_id=0, store_name=""):
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        row = conn.execute("SELECT form_data FROM biz_product_apply WHERE id=? AND deleted=0", (apply_id,)).fetchone()
+        if not row:
+            raise ValueError("申请记录不存在")
+        form = json.loads(row["form_data"] or "{}")
+        form["name"] = f"{form.get('name') or ''}（副本）"
+        form["barcode"] = ""
+        form["autoCode"] = ""
+        form["code"] = _auto_code("P")
+        form["barcodes"] = []
+    finally:
+        conn.close()
+    return create_product_apply(tenant_no, form, username, store_id, store_name, submit=False)
+
+
+def check_apply_barcode(tenant_no, barcode, exclude_apply_id=0):
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        unique = _check_apply_barcode_unique(conn, barcode, exclude_apply_id)
+        return {"barcode": barcode, "duplicate": not unique}
+    finally:
+        conn.close()
+
+
+def export_product_applies(tenant_no, **filters):
+    data = list_product_applies(
+        tenant_no, keyword=filters.get("keyword", ""), store_ids=filters.get("store_ids"),
+        status=filters.get("status"), start_time=filters.get("start_time"), end_time=filters.get("end_time"),
+        page=1, page_size=100000, sort=filters.get("sort", "apply_at"), order=filters.get("order", "desc"))
+    headers = ["申请单号", "申请机构", "条码", "自编码", "商品名称", "申请状态", "单位", "规格",
+               "商品类别", "供应商", "进价", "零售价", "会员价", "配送价", "批发价",
+               "申请人", "申请时间", "审核人", "审核时间", "申请来源"]
+    rows = []
+    for item in data["items"]:
+        rows.append([item["applyNo"], item["storeName"], item["barcode"], item["autoCode"], item["name"],
+                     item["statusText"], item["unit"], item["specText"], item["categoryName"], item["supplierName"],
+                     item["costPrice"], item["retailPrice"], item["memberPrice"], item["shipPrice"], item["wholesalePrice"],
+                     item["applicant"], item["applyAt"], item["auditor"], item["auditAt"], item["source"]])
     return {"headers": headers, "rows": rows}
