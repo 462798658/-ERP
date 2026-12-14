@@ -472,6 +472,7 @@
     if (path === '/basedata/store' || path === '/basedata/store/list') return renderStorePage(menu);
     if (path === '/basedata/store/area') return renderAreaPage(menu);
     if (path === '/basedata/product') return renderProductPage(menu);
+    if (path === '/basedata/product/group-template') return renderGroupTemplatePage(menu);
     if (path === '/basedata/product/category') return renderCategoryPage(menu);
     return renderPlaceholder(menu);
   }
@@ -3291,6 +3292,704 @@
       });
     });
   }
+
+  /* === 商品组模板 === */
+  const GROUP_PAGE = 'basedata:product:group';
+  const groupView = {
+    keyword: '', page: 1, pageSize: 10, items: [], total: 0,
+    selectedId: 0, selectedName: '', checked: new Set(),
+    prod: { keyword: '', page: 1, pageSize: 10, items: [], total: 0, checked: new Set() },
+  };
+
+  function groupBtn(suffix) {
+    return (state.buttonByPage.get(GROUP_PAGE) || []).some((b) => b.code === `${GROUP_PAGE}:${suffix}`);
+  }
+
+  function pagerMarkup(cur, total, pageSize, attr) {
+    const totalPages = Math.max(1, Math.ceil((total || 0) / pageSize));
+    const c = Math.min(Math.max(1, cur), totalPages);
+    let start = Math.max(1, c - 2);
+    const end = Math.min(totalPages, start + 4);
+    start = Math.max(1, end - 4);
+    let btns = `<button type="button" class="pager-btn" data-${attr}="${c - 1}" ${c <= 1 ? 'disabled' : ''}>上一页</button>`;
+    for (let i = start; i <= end; i += 1) {
+      btns += `<button type="button" class="pager-btn ${i === c ? 'active' : ''}" data-${attr}="${i}">${i}</button>`;
+    }
+    btns += `<button type="button" class="pager-btn" data-${attr}="${c + 1}" ${c >= totalPages ? 'disabled' : ''}>下一页</button>`;
+    return `<div class="pager">
+      <span class="pager-info">共 ${num(total || 0)} 条</span>
+      <span class="pager-info">每页 <select data-${attr}-size>${[10, 20, 50].map((n) => `<option value="${n}" ${pageSize === n ? 'selected' : ''}>${n}</option>`).join('')}</select> 条</span>
+      <span class="pager-info">前往 <input class="input" style="width:54px;height:30px;text-align:center" data-${attr}-jump value="${c}"> 页</span>
+      <div class="pager-btns">${btns}</div>
+    </div>`;
+  }
+
+  function wirePager(scope, attr, view, reload) {
+    scope.querySelectorAll(`[data-${attr}]`).forEach((b) => b.addEventListener('click', () => {
+      const p = Number(b.dataset[attr]);
+      if (!p || p === view.page) return;
+      view.page = p;
+      reload();
+    }));
+    scope.querySelector(`[data-${attr}-size]`)?.addEventListener('change', (e) => {
+      view.pageSize = Number(e.target.value) || 10;
+      view.page = 1;
+      reload();
+    });
+    const jump = scope.querySelector(`[data-${attr}-jump]`);
+    jump?.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const p = Number(jump.value) || 1;
+      view.page = p;
+      reload();
+    });
+  }
+
+  async function renderGroupTemplatePage(menu) {
+    const content = document.getElementById('content');
+    content.innerHTML = `<div class="page">
+      <div class="page-head">
+        <div><div class="eyebrow">${esc(menu.group_name)}</div><h1>商品组模板</h1>
+          <p>维护商品组合模板，左侧选择模板，右侧维护绑定商品；模板后续可供机构商品配置快速引用。</p></div>
+      </div>
+      <div class="group-layout">
+        <section class="panel">
+          <div class="panel-head">
+            <h3>模板列表</h3>
+            ${groupBtn('add') ? `<button class="btn btn-primary btn-sm" id="groupAdd">${icon('plus')}新增</button>` : ''}
+            ${groupBtn('delete') ? `<button class="btn btn-secondary btn-sm" id="groupBatchDelete">删除</button>` : ''}
+          </div>
+          <div class="product-filters" style="padding:12px 14px;border-bottom:1px solid var(--line)">
+            <input class="input" id="groupKeyword" placeholder="请输入模板名称" value="${esc(groupView.keyword)}" style="width:150px">
+            <button class="btn btn-primary btn-sm" id="groupSearchBtn">查询</button>
+          </div>
+          <div id="groupTableWrap" class="group-list-scroll table-size-medium">
+            <div class="loading-block"><div class="spinner"></div>正在加载模板…</div>
+          </div>
+        </section>
+        <section class="panel">
+          <div class="panel-head">
+            <h3>绑定商品</h3><span class="sub" id="groupProdTitle">未选择模板</span>
+            <div class="spacer"></div>
+            ${groupBtn('bind') ? `<button class="btn btn-primary btn-sm" id="groupAddProduct" disabled>添加商品</button>` : ''}
+            ${groupBtn('import') ? `<button class="btn btn-secondary btn-sm" id="groupImport" disabled>导入</button>` : ''}
+            ${groupBtn('bind') ? `<button class="btn btn-secondary btn-sm" id="groupUnbind" disabled>删除</button>` : ''}
+            <input type="file" id="groupImportFile" accept=".csv,text/csv" style="display:none">
+          </div>
+          <div class="product-filters" style="padding:12px 14px;border-bottom:1px solid var(--line)">
+            <input class="input" id="groupProdKeyword" placeholder="请输入名称/条码" style="width:200px">
+            <button class="btn btn-primary btn-sm" id="groupProdSearchBtn">查询</button>
+          </div>
+          <div id="groupProdBody" class="table-size-medium">
+            <div class="group-empty-hint"><b>请先选择左侧模板</b>选中模板后，可查看并维护其绑定的商品</div>
+          </div>
+        </section>
+      </div>
+    </div>`;
+
+    document.getElementById('groupAdd')?.addEventListener('click', () => openGroupModal(0));
+    document.getElementById('groupBatchDelete')?.addEventListener('click', deleteCheckedGroups);
+    const kw = document.getElementById('groupKeyword');
+    const doSearch = () => { groupView.keyword = kw?.value.trim() || ''; groupView.page = 1; loadGroups(); };
+    document.getElementById('groupSearchBtn')?.addEventListener('click', doSearch);
+    kw?.addEventListener('keydown', (e) => { if (e.key === 'Enter') doSearch(); });
+    document.getElementById('groupProdSearchBtn')?.addEventListener('click', () => {
+      groupView.prod.keyword = document.getElementById('groupProdKeyword')?.value.trim() || '';
+      groupView.prod.page = 1;
+      loadGroupProducts();
+    });
+    document.getElementById('groupProdKeyword')?.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      groupView.prod.keyword = e.target.value.trim();
+      groupView.prod.page = 1;
+      loadGroupProducts();
+    });
+    document.getElementById('groupAddProduct')?.addEventListener('click', openProductPicker);
+    document.getElementById('groupImport')?.addEventListener('click', openGroupImportModal);
+    document.getElementById('groupUnbind')?.addEventListener('click', unbindCheckedProducts);
+    document.getElementById('groupImportFile')?.addEventListener('change', importGroupFile);
+    await loadGroups();
+  }
+
+  async function loadGroups() {
+    const wrap = document.getElementById('groupTableWrap');
+    if (!wrap) return;
+    try {
+      const qs = new URLSearchParams({ keyword: groupView.keyword, page: String(groupView.page), pageSize: String(groupView.pageSize) });
+      const d = await api(`/api/basedata/product-groups?${qs.toString()}`);
+      groupView.items = d.items || [];
+      groupView.total = Number(d.total || 0);
+      if (!groupView.items.length && groupView.page > 1) { groupView.page -= 1; return loadGroups(); }
+      if (groupView.selectedId && !groupView.items.some((it) => it.id === groupView.selectedId)) {
+        groupView.selectedId = 0; groupView.selectedName = '';
+      }
+      renderGroupTable();
+      if (groupView.selectedId) { renderGroupProdShell(); await loadGroupProducts(); }
+      else { renderGroupProdShell(); }
+    } catch (err) {
+      wrap.innerHTML = `<div class="area-empty" style="padding:30px;text-align:center;color:var(--red)">${esc(err.message)}</div>`;
+    }
+  }
+
+  function renderGroupTable() {
+    const wrap = document.getElementById('groupTableWrap');
+    if (!wrap) return;
+    wrap.className = `group-list-scroll table-size-${localStorage.getItem('groupTableSize') || 'medium'}`;
+    const rows = groupView.items;
+    wrap.innerHTML = `<table class="data">
+      <thead><tr><th style="width:36px"><input type="checkbox" id="groupCheckAll"></th><th style="width:56px">序号</th>
+        <th>模板名称</th><th style="width:96px">绑定商品数</th><th>备注</th><th style="width:110px" class="t-right">操作</th></tr></thead>
+      <tbody>${rows.length ? rows.map((it, idx) => `
+        <tr data-gid="${it.id}" class="${it.id === groupView.selectedId ? 'picked' : ''}">
+          <td><input type="checkbox" class="group-check" data-id="${it.id}"></td>
+          <td>${(groupView.page - 1) * groupView.pageSize + idx + 1}</td>
+          <td class="t-link" data-gname="${it.id}">${esc(it.name)}</td>
+          <td class="t-num">${num(it.productCount || 0)}</td>
+          <td>${esc(it.remark || '-')}</td>
+          <td class="t-right row-ops">
+            ${groupBtn('edit') ? `<button class="btn-link" data-gedit="${it.id}">编辑</button>` : ''}
+            ${groupBtn('delete') ? `<button class="btn-link" data-gdel="${it.id}">删除</button>` : ''}
+          </td>
+        </tr>`).join('') : `<tr><td colspan="6"><div class="pos-cart-empty">暂无模板，点击「新增」创建</div></td></tr>`}</tbody>
+    </table>${pagerMarkup(groupView.page, groupView.total, groupView.pageSize, 'gpage')}`;
+
+    wirePager(wrap, 'gpage', groupView, loadGroups);
+    wrap.querySelectorAll('tr[data-gid]').forEach((tr) => tr.addEventListener('click', (e) => {
+      if (e.target.closest('input,button')) return;
+      selectGroup(Number(tr.dataset.gid));
+    }));
+    wrap.querySelectorAll('[data-gedit]').forEach((b) => b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openGroupModal(Number(b.dataset.gedit));
+    }));
+    wrap.querySelectorAll('[data-gdel]').forEach((b) => b.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      if (!window.confirm('删除模板后，模板内的商品绑定关系将解除，确定删除？')) return;
+      try {
+        await api(`/api/basedata/product-groups/${b.dataset.gdel}`, { method: 'DELETE' });
+        toast('模板已删除');
+        if (groupView.selectedId === Number(b.dataset.gdel)) {
+          groupView.selectedId = 0; groupView.selectedName = '';
+        }
+        loadGroups();
+      } catch (err) { toast(err.message, 'error'); }
+    }));
+    wrap.querySelectorAll('.group-check').forEach((cb) => cb.addEventListener('change', () => {
+      const id = Number(cb.dataset.id);
+      if (cb.checked) groupView.checked.add(id); else groupView.checked.delete(id);
+    }));
+    wrap.querySelector('#groupCheckAll')?.addEventListener('change', (e) => {
+      wrap.querySelectorAll('.group-check').forEach((cb) => {
+        cb.checked = e.target.checked;
+        const id = Number(cb.dataset.id);
+        if (cb.checked) groupView.checked.add(id); else groupView.checked.delete(id);
+      });
+    });
+  }
+
+  function selectGroup(id) {
+    const item = groupView.items.find((it) => it.id === id);
+    if (!item) return;
+    groupView.selectedId = id;
+    groupView.selectedName = item.name;
+    groupView.prod.page = 1;
+    groupView.prod.keyword = '';
+    groupView.prod.checked.clear();
+    const kEl = document.getElementById('groupProdKeyword');
+    if (kEl) kEl.value = '';
+    document.querySelectorAll('#groupTableWrap tr[data-gid]').forEach((tr) => {
+      tr.classList.toggle('picked', Number(tr.dataset.gid) === id);
+    });
+    renderGroupProdShell();
+    loadGroupProducts();
+  }
+
+  function renderGroupProdShell() {
+    const title = document.getElementById('groupProdTitle');
+    if (title) title.textContent = groupView.selectedId ? `当前模板：${groupView.selectedName}` : '未选择模板';
+    const on = !!groupView.selectedId;
+    ['groupAddProduct', 'groupImport', 'groupUnbind'].forEach((id) => {
+      const b = document.getElementById(id);
+      if (b) b.disabled = !on;
+    });
+    if (!on) {
+      const body = document.getElementById('groupProdBody');
+      if (body) body.innerHTML = `<div class="group-empty-hint"><b>请先选择左侧模板</b>选中模板后，可查看并维护其绑定的商品</div>`;
+    }
+  }
+
+  async function loadGroupProducts() {
+    const body = document.getElementById('groupProdBody');
+    if (!body) return;
+    if (!groupView.selectedId) { renderGroupProdShell(); return; }
+    body.innerHTML = '<div class="loading-block"><div class="spinner"></div>正在加载商品…</div>';
+    try {
+      const qs = new URLSearchParams({
+        keyword: groupView.prod.keyword, page: String(groupView.prod.page), pageSize: String(groupView.prod.pageSize),
+      });
+      const d = await api(`/api/basedata/product-groups/${groupView.selectedId}/products?${qs.toString()}`);
+      groupView.prod.items = d.items || [];
+      groupView.prod.total = Number(d.total || 0);
+      if (!groupView.prod.items.length && groupView.prod.page > 1) { groupView.prod.page -= 1; return loadGroupProducts(); }
+      renderGroupProdTable();
+    } catch (err) {
+      body.innerHTML = `<div class="area-empty" style="padding:30px;text-align:center;color:var(--red)">${esc(err.message)}</div>`;
+    }
+  }
+
+  function renderGroupProdTable() {
+    const body = document.getElementById('groupProdBody');
+    if (!body) return;
+    const rows = groupView.prod.items;
+    body.innerHTML = `<div style="overflow-x:auto"><table class="data" style="min-width:620px">
+      <thead><tr><th style="width:36px"><input type="checkbox" id="gpCheckAll"></th><th style="width:56px">序号</th>
+        <th>商品条码</th><th>商品名称</th><th>商品单位</th><th>商品规格</th><th style="width:80px" class="t-right">操作</th></tr></thead>
+      <tbody>${rows.length ? rows.map((it, idx) => `
+        <tr><td><input type="checkbox" class="gp-check" data-id="${it.id}"></td>
+          <td>${(groupView.prod.page - 1) * groupView.prod.pageSize + idx + 1}</td>
+          <td class="mono">${esc(it.barcode || '-')}</td>
+          <td class="t-link">${esc(it.name)}</td>
+          <td>${esc(it.unit || '-')}</td>
+          <td>${esc(it.specText || '-')}</td>
+          <td class="t-right row-ops">${groupBtn('bind') ? `<button class="btn-link" data-gpun="${it.id}">删除</button>` : ''}</td>
+        </tr>`).join('') : `<tr><td colspan="7"><div class="pos-cart-empty">该模板还没有绑定商品</div></td></tr>`}</tbody>
+    </table></div>${pagerMarkup(groupView.prod.page, groupView.prod.total, groupView.prod.pageSize, 'ppage')}`;
+
+    wirePager(body, 'ppage', groupView.prod, loadGroupProducts);
+    body.querySelectorAll('.gp-check').forEach((cb) => cb.addEventListener('change', () => {
+      const id = Number(cb.dataset.id);
+      if (cb.checked) groupView.prod.checked.add(id); else groupView.prod.checked.delete(id);
+    }));
+    body.querySelector('#gpCheckAll')?.addEventListener('change', (e) => {
+      body.querySelectorAll('.gp-check').forEach((cb) => {
+        cb.checked = e.target.checked;
+        const id = Number(cb.dataset.id);
+        if (cb.checked) groupView.prod.checked.add(id); else groupView.prod.checked.delete(id);
+      });
+    });
+    body.querySelectorAll('[data-gpun]').forEach((b) => b.addEventListener('click', () => {
+      unbindProducts([Number(b.dataset.gpun)]);
+    }));
+  }
+
+  function checkedGroupIds() {
+    const boxIds = [...document.querySelectorAll('.group-check:checked')].map((cb) => Number(cb.dataset.id));
+    return [...new Set([...groupView.checked, ...boxIds])];
+  }
+
+  async function deleteCheckedGroups() {
+    const ids = checkedGroupIds();
+    if (!ids.length) { toast('请先勾选要删除的模板', 'error'); return; }
+    if (!window.confirm(`删除模板后，模板内的商品绑定关系将解除，确定删除这 ${ids.length} 个模板？`)) return;
+    try {
+      const r = await api('/api/basedata/product-groups/batch-delete', { method: 'POST', body: JSON.stringify({ ids }) });
+      toast(`已删除 ${r.deleted || 0} 个模板`);
+      groupView.checked.clear();
+      if (ids.includes(groupView.selectedId)) { groupView.selectedId = 0; groupView.selectedName = ''; }
+      loadGroups();
+    } catch (err) { toast(err.message, 'error'); }
+  }
+
+  async function unbindProducts(ids) {
+    if (!groupView.selectedId) return;
+    if (!ids.length) { toast('请先勾选要删除的商品', 'error'); return; }
+    if (!window.confirm(`确定从当前模板移除这 ${ids.length} 个商品？商品档案本身不受影响。`)) return;
+    try {
+      const r = await api(`/api/basedata/product-groups/${groupView.selectedId}/products/remove`,
+        { method: 'POST', body: JSON.stringify({ productIds: ids }) });
+      toast(`已解除绑定 ${r.removed || 0} 个商品`);
+      groupView.prod.checked.clear();
+      await loadGroups();
+    } catch (err) { toast(err.message, 'error'); }
+  }
+
+  function unbindCheckedProducts() {
+    const ids = [...new Set([
+      ...groupView.prod.checked,
+      ...[...document.querySelectorAll('.gp-check:checked')].map((cb) => Number(cb.dataset.id)),
+    ])];
+    unbindProducts(ids);
+  }
+
+  function openGroupModal(groupId) {
+    const editing = groupView.items.find((it) => it.id === groupId) || null;
+    const { mask, close } = openModal(`
+      <div class="modal-head"><h3>商品组模板${editing ? '编辑' : '新增'}</h3><button type="button" class="modal-x" data-close>×</button></div>
+      <div class="modal-body">
+        <div class="field"><label><span class="required">*</span> 模板名称</label>
+          <input class="input" id="groupName" maxlength="50" value="${esc(editing?.name || '')}" placeholder="请输入模板名称，最多 50 字">
+          <div class="field-error"></div></div>
+        <div class="field" style="margin-top:14px"><label>备注</label>
+          <textarea class="input" id="groupRemark" rows="3" maxlength="200" placeholder="选填，最多 200 字">${esc(editing?.remark || '')}</textarea></div>
+      </div>
+      <div class="modal-foot">
+        ${editing ? '' : '<button type="button" class="btn btn-secondary" id="groupSaveNext">保存继续</button>'}
+        <button type="button" class="btn btn-primary" id="groupSave">保存</button>
+        <button type="button" class="btn btn-secondary" data-close>取消</button>
+      </div>`);
+    const nameEl = mask.querySelector('#groupName');
+    const remarkEl = mask.querySelector('#groupRemark');
+    const submit = async (stayOpen) => {
+      const name = nameEl.value.trim();
+      const field = nameEl.closest('.field');
+      const fe = field.querySelector('.field-error');
+      field.classList.remove('invalid');
+      if (fe) fe.textContent = '';
+      if (!name) {
+        field.classList.add('invalid');
+        if (fe) fe.textContent = '请填写模板名称';
+        nameEl.focus();
+        return;
+      }
+      const btn = mask.querySelector(stayOpen ? '#groupSaveNext' : '#groupSave');
+      if (btn) btn.disabled = true;
+      try {
+        const body = JSON.stringify({ name, remark: remarkEl.value.trim() });
+        const saved = editing
+          ? await api(`/api/basedata/product-groups/${editing.id}`, { method: 'PUT', body })
+          : await api('/api/basedata/product-groups', { method: 'POST', body });
+        toast(editing ? '模板已保存' : '模板创建成功');
+        groupView.selectedId = saved.id;
+        groupView.selectedName = saved.name;
+        groupView.keyword = '';
+        const kwEl = document.getElementById('groupKeyword');
+        if (kwEl) kwEl.value = '';
+        await loadGroups();
+        if (stayOpen) {
+          nameEl.value = '';
+          remarkEl.value = '';
+          nameEl.focus();
+        } else {
+          close();
+        }
+        await loadGroupProducts();
+      } catch (err) {
+        toast(err.message, 'error');
+        field.classList.add('invalid');
+        if (fe) fe.textContent = err.message;
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    };
+    mask.querySelector('#groupSave')?.addEventListener('click', () => submit(false));
+    mask.querySelector('#groupSaveNext')?.addEventListener('click', () => submit(true));
+    nameEl?.focus();
+  }
+
+  function openGroupImportModal() {
+    if (!groupView.selectedId) return;
+    const { mask, close } = openModal(`
+      <div class="modal-head"><h3>导入商品到「${esc(groupView.selectedName)}」</h3><button type="button" class="modal-x" data-close>×</button></div>
+      <div class="modal-body">
+        <p class="muted" style="font-size:12.5px;line-height:1.9;margin:0 0 12px">
+          1. 下载导入模板（CSV，可用 Excel 打开编辑）；<br>
+          2. 在「商品条码」列填写需要绑定的商品条码，可多行；<br>
+          3. 保存后上传文件，系统按条码自动匹配商品并绑定，重复条码自动忽略。
+        </p>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-secondary btn-sm" id="groupTplDownload">${icon('archive')}下载导入模板</button>
+          <button class="btn btn-primary btn-sm" id="groupTplUpload">选择文件并导入</button>
+        </div>
+        <div id="groupImportResult" style="margin-top:12px;font-size:12.5px;color:var(--muted)"></div>
+      </div>
+      <div class="modal-foot"><button type="button" class="btn btn-secondary" data-close>关闭</button></div>`);
+    mask.querySelector('#groupTplDownload')?.addEventListener('click', downloadGroupTemplate);
+    mask.querySelector('#groupTplUpload')?.addEventListener('click', () => {
+      close();
+      document.getElementById('groupImportFile')?.click();
+    });
+  }
+
+  async function downloadGroupTemplate() {
+    try {
+      const res = await fetch('/api/basedata/product-groups/import-template', {
+        headers: state.token ? { Authorization: `Bearer ${state.token}` } : {},
+      });
+      if (!res.ok) throw new Error(`下载失败（${res.status}）`);
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'product_group_import_template.csv';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    } catch (err) { toast(err.message, 'error'); }
+  }
+
+  async function importGroupFile(e) {
+    const input = e.target;
+    const file = input.files && input.files[0];
+    input.value = '';
+    if (!file) return;
+    if (!groupView.selectedId) { toast('请先选择左侧模板', 'error'); return; }
+    try {
+      const text = await file.text();
+      const lines = text.replace(/^\ufeff/, '').split(/\r?\n/).filter((l) => l.trim());
+      if (!lines.length) { toast('文件内容为空', 'error'); return; }
+      const header = lines[0].split(',').map((s) => s.trim().replace(/^"|"$/g, ''));
+      const col = header.findIndex((h) => h.includes('条码'));
+      if (col < 0) { toast('文件表头缺少「商品条码」列', 'error'); return; }
+      const barcodes = [];
+      for (let i = 1; i < lines.length; i += 1) {
+        const cells = lines[i].split(',');
+        const val = (cells[col] || '').trim().replace(/^"|"$/g, '');
+        if (val) barcodes.push(val);
+      }
+      if (!barcodes.length) { toast('未解析到有效商品条码', 'error'); return; }
+      const r = await api(`/api/basedata/product-groups/${groupView.selectedId}/import`,
+        { method: 'POST', body: JSON.stringify({ barcodes }) });
+      const missing = r.missing || [];
+      toast(`导入完成：绑定 ${r.bound} 条，忽略重复 ${r.skipped} 条${missing.length ? `，${missing.length} 个条码未匹配` : ''}`,
+        missing.length ? 'error' : 'success');
+      if (missing.length) toast(`未匹配条码：${missing.slice(0, 5).join('、')}${missing.length > 5 ? ' 等' : ''}`, 'error');
+      await loadGroups();
+      await loadGroupProducts();
+    } catch (err) { toast(err.message, 'error'); }
+  }
+
+  async function openProductPicker() {
+    if (!groupView.selectedId) { toast('请先选择左侧模板', 'error'); return; }
+    let masters;
+    try {
+      const [cats, sups, brands] = await Promise.all([
+        api('/api/basedata/categories'), api('/api/basedata/suppliers'), api('/api/basedata/brands'),
+      ]);
+      masters = { categories: cats.categories || [], suppliers: sups.suppliers || [], brands: brands.brands || [] };
+    } catch (err) { toast(err.message, 'error'); return; }
+    const st = {
+      dim: 'category', nodeId: 0, keyword: '', page: 1, pageSize: 10, items: [], total: 0,
+      checked: new Map(), cols: { autoCode: true, unit: true }, collapsed: new Set(), active: -1,
+    };
+    const { mask, close } = openModal(`
+      <div class="modal-head"><h3>选择商品</h3><button type="button" class="modal-x" data-close>×</button></div>
+      <div class="modal-body">
+        <div class="picker-layout">
+          <div class="picker-tree">
+            <div class="picker-tree-head">
+              <select class="input" id="pkDim" style="height:32px">
+                <option value="category">分类展示</option>
+                <option value="supplier">货商展示</option>
+                <option value="brand">品牌展示</option>
+              </select>
+              <input class="input" id="pkTreeKw" placeholder="请输入查询信息" style="height:32px">
+            </div>
+            <div class="picker-tree-body" id="pkTree"></div>
+          </div>
+          <div class="picker-right">
+            <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px">
+              <input class="input" id="pkKeyword" placeholder="商品条码/名称" style="flex:1;height:34px">
+              <button class="btn btn-primary btn-sm" id="pkSearch">查询</button>
+              <div class="col-setting">
+                <button type="button" id="pkColBtn" title="列设置">${icon('settings')}</button>
+                <div class="col-setting-pop" id="pkColPop">
+                  <label><input type="checkbox" data-col="autoCode" checked> 显示自编码</label>
+                  <label><input type="checkbox" data-col="unit" checked> 显示单位</label>
+                </div>
+              </div>
+            </div>
+            <div class="picker-table" id="pkTable" tabindex="0"></div>
+            <div class="pager" style="border-top:0;padding:10px 0 0">
+              <span class="picker-selected">已选择 <b id="pkCount">0</b> 个商品</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot" style="justify-content:space-between">
+        <span class="picker-tips">Tab 键定位和取消定位输入框，空格键勾选当前行，回车键确认</span>
+        <span style="display:flex;gap:8px">
+          <button type="button" class="btn btn-primary" id="pkConfirm">确定</button>
+          <button type="button" class="btn btn-secondary" data-close>取消</button>
+        </span>
+      </div>`);
+    mask.querySelector('.modal')?.classList.add('modal-wide');
+    const $ = (sel) => mask.querySelector(sel);
+
+    const treeData = () => {
+      if (st.dim === 'category') {
+        const nodes = [{ id: 0, label: '全部分类', children: buildCategoryNodes(0, masters.categories) }];
+        return nodes;
+      }
+      const list = st.dim === 'supplier'
+        ? masters.suppliers.map((s) => ({ id: s.id, label: s.supplier_name || s.supplier_code, children: [] }))
+        : masters.brands.map((b) => ({ id: b.id, label: b.brand_name || b.brand_code, children: [] }));
+      return [{ id: 0, label: st.dim === 'supplier' ? '全部供应商' : '全部品牌', children: list }];
+    };
+    const buildCategoryNodes = (pid, list) => list
+      .filter((c) => Number(c.parent_id) === Number(pid))
+      .sort((a, b) => String(a.category_code).localeCompare(String(b.category_code)))
+      .map((c) => ({ id: c.id, label: `[${c.category_code}]${c.category_name}`, children: buildCategoryNodes(c.id, list) }));
+
+    const renderTree = () => {
+      const kw = ($('#pkTreeKw')?.value || '').trim().toLowerCase();
+      const html = [];
+      const walk = (nodes, depth) => nodes.forEach((n) => {
+        const kids = n.children || [];
+        const open = !st.collapsed.has(`${st.dim}:${n.id}`);
+        const hit = !kw || String(n.label).toLowerCase().includes(kw);
+        const childHit = !!kw && JSON.stringify(kids).toLowerCase().includes(kw);
+        if (!hit && !childHit) return;
+        html.push(`<div class="picker-node ${n.id === st.nodeId ? 'active' : ''}" data-node="${n.id}" style="padding-left:${7 + depth * 14}px">
+          ${kids.length ? `<span class="tree-caret ${open ? 'open' : ''}" data-toggle="${n.id}">${icon('chevron')}</span>` : '<span class="tree-caret placeholder"></span>'}
+          <span class="tree-label">${esc(n.label)}</span></div>`);
+        if (kids.length && (open || kw)) walk(kids, depth + 1);
+      });
+      walk(treeData(), 0);
+      $('#pkTree').innerHTML = html.join('') || '<div class="muted" style="padding:12px;font-size:12px">无匹配节点</div>';
+      $('#pkTree').querySelectorAll('[data-toggle]').forEach((el) => el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const key = `${st.dim}:${el.dataset.toggle}`;
+        if (st.collapsed.has(key)) st.collapsed.delete(key); else st.collapsed.add(key);
+        renderTree();
+      }));
+      $('#pkTree').querySelectorAll('[data-node]').forEach((el) => el.addEventListener('click', () => {
+        st.nodeId = Number(el.dataset.node);
+        st.page = 1;
+        renderTree();
+        loadPickerProducts();
+      }));
+    };
+
+    const renderPickerTable = () => {
+      const cols = st.cols;
+      const head = ['<th style="width:36px"><input type="checkbox" id="pkAll"></th>', '<th style="width:52px">序号</th>',
+        '<th>商品条码</th>', cols.autoCode ? '<th>自编码</th>' : '', '<th>商品名称</th>', '<th>规格</th>', cols.unit ? '<th>单位</th>' : ''].join('');
+      const colspan = 5 + (cols.autoCode ? 1 : 0) + (cols.unit ? 1 : 0) + 1;
+      const rows = st.items.map((it, idx) => `<tr data-row="${idx}" tabindex="0" class="${st.checked.has(it.id) ? 'active-row' : ''}">
+        <td><input type="checkbox" class="pk-check" data-id="${it.id}" ${st.checked.has(it.id) ? 'checked' : ''}></td>
+        <td>${(st.page - 1) * st.pageSize + idx + 1}</td>
+        <td class="mono">${esc(it.barcode || '-')}</td>
+        ${cols.autoCode ? `<td class="mono">${esc(it.autoCode || '-')}</td>` : ''}
+        <td>${esc(it.name)}</td>
+        <td>${esc(it.specText || '-')}</td>
+        ${cols.unit ? `<td>${esc(it.unit || '-')}</td>` : ''}
+      </tr>`).join('');
+      $('#pkTable').innerHTML = `<table class="data" style="min-width:0"><thead><tr>${head}</tr></thead>
+        <tbody>${st.items.length ? rows : `<tr><td colspan="${colspan}"><div class="pos-cart-empty">没有符合条件的商品</div></td></tr>`}</tbody></table>
+        ${pagerMarkup(st.page, st.total, st.pageSize, 'kpage')}`;
+      wirePager($('#pkTable'), 'kpage', st, loadPickerProducts);
+      $('#pkCount').textContent = String(st.checked.size);
+      $('#pkTable').querySelectorAll('tr[data-row]').forEach((tr) => {
+        tr.addEventListener('click', (e) => {
+          if (e.target.closest('input')) return;
+          togglePick(st.items[Number(tr.dataset.row)]);
+        });
+      });
+      $('#pkTable').querySelectorAll('.pk-check').forEach((cb) => cb.addEventListener('change', () => {
+        const it = st.items.find((x) => x.id === Number(cb.dataset.id));
+        if (cb.checked) { if (it) st.checked.set(it.id, it); } else st.checked.delete(Number(cb.dataset.id));
+        $('#pkCount').textContent = String(st.checked.size);
+        cb.closest('tr').classList.toggle('active-row', cb.checked);
+      }));
+      $('#pkAll')?.addEventListener('change', (e) => {
+        st.items.forEach((it) => { if (e.target.checked) st.checked.set(it.id, it); else st.checked.delete(it.id); });
+        renderPickerTable();
+      });
+    };
+
+    const togglePick = (it) => {
+      if (!it) return;
+      if (st.checked.has(it.id)) st.checked.delete(it.id); else st.checked.set(it.id, it);
+      renderPickerTable();
+    };
+
+    const loadPickerProducts = async () => {
+      $('#pkTable').innerHTML = '<div class="loading-block"><div class="spinner"></div>正在加载商品…</div>';
+      const qs = new URLSearchParams({
+        keyword: st.keyword, page: String(st.page), pageSize: String(st.pageSize),
+      });
+      if (st.nodeId) {
+        if (st.dim === 'category') qs.set('categoryId', String(st.nodeId));
+        if (st.dim === 'supplier') qs.set('supplierId', String(st.nodeId));
+        if (st.dim === 'brand') qs.set('brandId', String(st.nodeId));
+      }
+      try {
+        const d = await api(`/api/basedata/products?${qs.toString()}`);
+        st.items = d.items || [];
+        st.total = Number(d.total || 0);
+        renderPickerTable();
+      } catch (err) {
+        $('#pkTable').innerHTML = `<div class="area-empty" style="padding:24px;text-align:center;color:var(--red)">${esc(err.message)}</div>`;
+      }
+    };
+
+    const confirmPick = async () => {
+      const ids = [...st.checked.keys()];
+      if (!ids.length) { toast('请至少选择一个商品', 'error'); return; }
+      const btn = $('#pkConfirm');
+      btn.disabled = true;
+      try {
+        const r = await api(`/api/basedata/product-groups/${groupView.selectedId}/products`,
+          { method: 'POST', body: JSON.stringify({ productIds: ids }) });
+        let msg = `已绑定 ${r.bound} 个商品`;
+        if (r.skipped) msg += `，已过滤 ${r.skipped} 个重复绑定的商品`;
+        if (r.invalid) msg += `，${r.invalid} 个商品无效`;
+        toast(msg);
+        close();
+        await loadGroups();
+        await loadGroupProducts();
+      } catch (err) {
+        toast(err.message, 'error');
+        btn.disabled = false;
+      }
+    };
+
+    $('#pkDim')?.addEventListener('change', (e) => {
+      st.dim = e.target.value;
+      st.nodeId = 0;
+      st.page = 1;
+      st.collapsed.clear();
+      renderTree();
+      loadPickerProducts();
+    });
+    $('#pkTreeKw')?.addEventListener('input', renderTree);
+    $('#pkKeyword')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        st.keyword = e.target.value.trim();
+        st.page = 1;
+        loadPickerProducts();
+      }
+    });
+    $('#pkSearch')?.addEventListener('click', () => {
+      st.keyword = ($('#pkKeyword')?.value || '').trim();
+      st.page = 1;
+      loadPickerProducts();
+    });
+    const colBtn = $('#pkColBtn');
+    const colPop = $('#pkColPop');
+    colBtn?.addEventListener('click', (e) => { e.stopPropagation(); colPop.classList.toggle('open'); });
+    colPop?.querySelectorAll('[data-col]').forEach((cb) => cb.addEventListener('change', () => {
+      st.cols[cb.dataset.col] = cb.checked;
+      renderPickerTable();
+    }));
+    $('#pkConfirm')?.addEventListener('click', confirmPick);
+
+    mask.addEventListener('keydown', (e) => {
+      const rowEl = document.activeElement?.closest?.('tr[data-row]');
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        if (!rowEl) {
+          const first = $('#pkTable')?.querySelector('tr[data-row]');
+          if (first) first.focus();
+        } else {
+          const idx = Number(rowEl.dataset.row);
+          const next = $('#pkTable')?.querySelector(`tr[data-row="${idx + 1}"]`);
+          if (next) next.focus(); else $('#pkKeyword')?.focus();
+        }
+        return;
+      }
+      if (!rowEl) return;
+      if (e.key === ' ') {
+        e.preventDefault();
+        togglePick(st.items[Number(rowEl.dataset.row)]);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        confirmPick();
+      }
+    });
+
+    renderTree();
+    await loadPickerProducts();
+  }
+
 
   /* boot */
   async function boot() {

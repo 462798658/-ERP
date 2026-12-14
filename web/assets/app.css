@@ -457,6 +457,46 @@ table.data tbody tr:hover { background: #fafbff; }
 .pager-btn:disabled { opacity: .45; cursor: not-allowed; }
 .pager select { height: 30px; border: 1px solid var(--line-strong); border-radius: 7px; padding: 0 6px; font-size: 12px; color: #475467; background: #fff; }
 
+/* 商品组模板 */
+.group-layout { display: grid; grid-template-columns: minmax(360px, 420px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.group-layout .panel { display: flex; flex-direction: column; min-width: 0; }
+.group-layout .panel-head { gap: 8px; flex-wrap: wrap; }
+.group-layout .panel-head .spacer { margin-left: auto; }
+.group-list-scroll { max-height: calc(100vh - 330px); overflow: auto; }
+.group-list-scroll table.data { min-width: 0; }
+.group-list-scroll table.data tr.picked { background: #eef2ff; }
+.group-list-scroll table.data tr.picked td { color: var(--primary); }
+.group-list-scroll table.data tbody tr { cursor: pointer; }
+.group-list-scroll table.data tbody tr:hover { background: #f7f9fc; }
+.group-empty-hint { padding: 60px 20px; text-align: center; color: var(--soft); font-size: 13px; }
+.group-empty-hint b { display: block; color: #475467; margin-bottom: 6px; }
+.picker-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 14px; }
+.picker-tree { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.picker-tree-head { padding: 8px; border-bottom: 1px solid var(--line); display: grid; gap: 6px; }
+.picker-tree-body { height: 420px; overflow: auto; padding: 6px; }
+.picker-node { display: flex; align-items: center; gap: 5px; padding: 6px 7px; border-radius: 7px; cursor: pointer; font-size: 12.5px; color: #475467; white-space: nowrap; }
+.picker-node:hover { background: #f6f8fc; }
+.picker-node.active { background: var(--primary-soft, #eef2ff); color: var(--primary); font-weight: 600; }
+.picker-right { min-width: 0; }
+.picker-table { height: 420px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+.picker-table table.data { min-width: 0; }
+.picker-table table.data tbody tr { cursor: pointer; }
+.picker-table table.data tbody tr.active-row { background: #eef2ff; }
+.picker-selected { font-size: 12px; color: var(--muted); }
+.picker-selected b { color: var(--primary); }
+.picker-tips { font-size: 11.5px; color: var(--soft); }
+.modal.modal-wide { width: min(1080px, 96vw); }
+.col-setting { position: relative; display: inline-block; }
+.col-setting > button { border: 1px solid var(--line-strong); background: #fff; border-radius: 7px; width: 32px; height: 32px; display: grid; place-items: center; cursor: pointer; color: #667085; }
+.col-setting-pop { position: absolute; right: 0; top: 38px; z-index: 20; background: #fff; border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(15,23,42,.12); padding: 8px 10px; display: none; min-width: 130px; }
+.col-setting-pop.open { display: block; }
+.col-setting-pop label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #475467; padding: 4px 2px; cursor: pointer; }
+@media (max-width: 1180px) {
+  .group-layout { grid-template-columns: 1fr; }
+  .picker-layout { grid-template-columns: 1fr; }
+  .picker-tree-body, .picker-table { height: 260px; }
+}
+
 .product-tabs { display: flex; gap: 2px; padding: 0 16px; border-bottom: 1px solid var(--line); overflow-x: auto; background: #fafbfe; border-radius: var(--radius) var(--radius) 0 0; }
 .product-tabs button { border: 0; background: transparent; padding: 13px 14px; font-size: 13px; color: var(--muted); cursor: pointer; font-weight: 500; border-bottom: 2px solid transparent; white-space: nowrap; }
 .product-tabs button:hover { color: var(--primary); }

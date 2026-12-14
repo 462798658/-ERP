@@ -65,10 +65,22 @@
       "client": "hq",
       "group": "基础资料",
       "group_sort": 1,
+      "name": "商品组模板",
+      "code": "basedata:product:group",
+      "route": "/basedata/product/group-template",
+      "sort": 5,
+      "roles": {
+        "HQ_OPERATOR": "write"
+      }
+    },
+    {
+      "client": "hq",
+      "group": "基础资料",
+      "group_sort": 1,
       "name": "商品状态管理",
       "code": "basedata:product:status",
       "route": "/basedata/product/status",
-      "sort": 5,
+      "sort": 6,
       "roles": {
         "HQ_OPERATOR": "write"
       }
@@ -80,7 +92,7 @@
       "name": "门店档案",
       "code": "basedata:store:list",
       "route": "/basedata/store",
-      "sort": 6,
+      "sort": 7,
       "roles": {
         "HQ_OPERATOR": "write"
       }
@@ -92,7 +104,7 @@
       "name": "区域划分",
       "code": "basedata:store:area",
       "route": "/basedata/store/area",
-      "sort": 7,
+      "sort": 8,
       "roles": {
         "HQ_OPERATOR": "write"
       }
@@ -104,7 +116,7 @@
       "name": "门店价格管理",
       "code": "basedata:store:price",
       "route": "/basedata/store/price",
-      "sort": 8,
+      "sort": 9,
       "roles": {
         "HQ_OPERATOR": "write"
       }
@@ -116,7 +128,7 @@
       "name": "门店商品配置",
       "code": "basedata:store:product-config",
       "route": "/basedata/store/product-config",
-      "sort": 9,
+      "sort": 10,
       "roles": {
         "HQ_OPERATOR": "write"
       }
@@ -128,7 +140,7 @@
       "name": "配置模板",
       "code": "basedata:store:template",
       "route": "/basedata/store/template",
-      "sort": 10,
+      "sort": 11,
       "roles": {
         "HQ_OPERATOR": "write"
       }
@@ -140,7 +152,7 @@
       "name": "通用资料字典",
       "code": "basedata:dict",
       "route": "/basedata/dict",
-      "sort": 11,
+      "sort": 12,
       "roles": {
         "HQ_OPERATOR": "write"
       }
@@ -152,7 +164,7 @@
       "name": "O2O外卖平台设置",
       "code": "basedata:o2o-setting",
       "route": "/basedata/o2o",
-      "sort": 12,
+      "sort": 13,
       "roles": {
         "HQ_OPERATOR": "write"
       }
@@ -2751,6 +2763,46 @@
       "name": "停用/启用分类",
       "code": "basedata:product:category:toggle",
       "page_code": "basedata:product:category",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "新增商品组模板",
+      "code": "basedata:product:group:add",
+      "page_code": "basedata:product:group",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "编辑商品组模板",
+      "code": "basedata:product:group:edit",
+      "page_code": "basedata:product:group",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "删除商品组模板",
+      "code": "basedata:product:group:delete",
+      "page_code": "basedata:product:group",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "导入模板商品",
+      "code": "basedata:product:group:import",
+      "page_code": "basedata:product:group",
+      "roles": [
+        "HQ_OPERATOR"
+      ]
+    },
+    {
+      "name": "绑定/解绑模板商品",
+      "code": "basedata:product:group:bind",
+      "page_code": "basedata:product:group",
       "roles": [
         "HQ_OPERATOR"
       ]

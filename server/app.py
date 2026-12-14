@@ -406,6 +406,167 @@ def handle(method, path, query, body, headers, ip):
             raise ApiError(404, str(e))
         return 200, BinaryResponse(content, content_type, {"Cache-Control": "private, max-age=3600"})
 
+    # === 商品组模板 ===
+    GROUP_MENU = "basedata:product:group"
+
+    if path == "/api/basedata/product-groups" and method == "GET":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], GROUP_MENU):
+            raise ApiError(403, "当前角色无商品组模板菜单权限")
+        try:
+            page = int(query.get("page", ["1"])[0] or 1)
+            page_size = int(query.get("pageSize", ["10"])[0] or 10)
+        except ValueError:
+            page, page_size = 1, 10
+        return 200, db.list_product_groups(
+            tenant_no, keyword=(query.get("keyword", [""])[0] or "").strip(),
+            page=page, page_size=page_size)
+
+    if path == "/api/basedata/product-groups" and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], GROUP_MENU):
+            raise ApiError(403, "当前角色无商品组模板菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], f"{GROUP_MENU}:add"):
+            raise ApiError(403, "按钮权限校验未通过：无新增商品组模板权限")
+        data = json_body(body)
+        try:
+            result = db.create_product_group(tenant_no, data.get("name", ""), data.get("remark", ""),
+                                             payload.get("name", ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+               "PRODUCT_GROUP_CREATED", f"新增模板 {result['name']}", ip)
+        return 200, result
+
+    if path == "/api/basedata/product-groups/batch-delete" and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], GROUP_MENU):
+            raise ApiError(403, "当前角色无商品组模板菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], f"{GROUP_MENU}:delete"):
+            raise ApiError(403, "按钮权限校验未通过：无删除商品组模板权限")
+        data = json_body(body)
+        try:
+            result = db.delete_product_groups(tenant_no, data.get("ids") or [], payload.get("name", ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+               "PRODUCT_GROUP_DELETED", f"删除 {result['deleted']} 个模板", ip)
+        return 200, result
+
+    if path == "/api/basedata/product-groups/import-template" and method == "GET":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], GROUP_MENU):
+            raise ApiError(403, "当前角色无商品组模板菜单权限")
+        data = db.group_import_template_rows()
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(data["headers"])
+        writer.writerows(data["rows"])
+        content = ("\ufeff" + buf.getvalue()).encode("utf-8")
+        return 200, BinaryResponse(content, "text/csv; charset=utf-8",
+                                   {"Content-Disposition": 'attachment; filename="product_group_import_template.csv"'})
+
+    group_products_match = re.match(r"^/api/basedata/product-groups/(\d+)/products$", path)
+    if group_products_match:
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        group_id = int(group_products_match.group(1))
+        if not db.role_menu_access(tenant_no, payload["role"], GROUP_MENU):
+            raise ApiError(403, "当前角色无商品组模板菜单权限")
+        if method == "GET":
+            try:
+                page = int(query.get("page", ["1"])[0] or 1)
+                page_size = int(query.get("pageSize", ["10"])[0] or 10)
+            except ValueError:
+                page, page_size = 1, 10
+            try:
+                return 200, db.list_group_products(
+                    tenant_no, group_id, keyword=(query.get("keyword", [""])[0] or "").strip(),
+                    page=page, page_size=page_size)
+            except ValueError as e:
+                raise ApiError(404, str(e))
+        if method == "POST":
+            if not db.role_has_button(tenant_no, payload["role"], f"{GROUP_MENU}:bind"):
+                raise ApiError(403, "按钮权限校验未通过：无绑定商品权限")
+            data = json_body(body)
+            try:
+                result = db.bind_group_products(tenant_no, group_id, data.get("productIds") or [],
+                                                payload.get("name", ""))
+            except ValueError as e:
+                raise ApiError(400, str(e))
+            return 200, result
+        raise ApiError(405, "请求方法不支持")
+
+    group_products_remove_match = re.match(r"^/api/basedata/product-groups/(\d+)/products/remove$", path)
+    if group_products_remove_match and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], GROUP_MENU):
+            raise ApiError(403, "当前角色无商品组模板菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], f"{GROUP_MENU}:bind"):
+            raise ApiError(403, "按钮权限校验未通过：无解除绑定权限")
+        data = json_body(body)
+        try:
+            result = db.unbind_group_products(tenant_no, int(group_products_remove_match.group(1)),
+                                              data.get("productIds") or [])
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        return 200, result
+
+    group_import_match = re.match(r"^/api/basedata/product-groups/(\d+)/import$", path)
+    if group_import_match and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], GROUP_MENU):
+            raise ApiError(403, "当前角色无商品组模板菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], f"{GROUP_MENU}:import"):
+            raise ApiError(403, "按钮权限校验未通过：无导入商品权限")
+        data = json_body(body)
+        try:
+            result = db.import_group_products(tenant_no, int(group_import_match.group(1)),
+                                              data.get("barcodes") or [], payload.get("name", ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+               "PRODUCT_GROUP_IMPORTED", f"绑定 {result['bound']} 条", ip)
+        return 200, result
+
+    group_match = re.match(r"^/api/basedata/product-groups/(\d+)$", path)
+    if group_match:
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        group_id = int(group_match.group(1))
+        if not db.role_menu_access(tenant_no, payload["role"], GROUP_MENU):
+            raise ApiError(403, "当前角色无商品组模板菜单权限")
+        if method == "GET":
+            try:
+                return 200, db.get_product_group(tenant_no, group_id)
+            except ValueError as e:
+                raise ApiError(404, str(e))
+        if method == "PUT":
+            if not db.role_has_button(tenant_no, payload["role"], f"{GROUP_MENU}:edit"):
+                raise ApiError(403, "按钮权限校验未通过：无编辑商品组模板权限")
+            data = json_body(body)
+            try:
+                result = db.update_product_group(tenant_no, group_id, data.get("name", ""),
+                                                 data.get("remark", ""), payload.get("name", ""))
+            except ValueError as e:
+                raise ApiError(400, str(e))
+            return 200, result
+        if method == "DELETE":
+            if not db.role_has_button(tenant_no, payload["role"], f"{GROUP_MENU}:delete"):
+                raise ApiError(403, "按钮权限校验未通过：无删除商品组模板权限")
+            try:
+                result = db.delete_product_groups(tenant_no, [group_id], payload.get("name", ""))
+            except ValueError as e:
+                raise ApiError(400, str(e))
+            return 200, result
+        raise ApiError(405, "请求方法不支持")
+
     if path == "/api/basedata/products" and method == "GET":
         payload, tenant = tenant_ctx(headers)
         tenant_no = tenant["tenant_no"]

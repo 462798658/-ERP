@@ -206,6 +206,21 @@ CREATE TABLE IF NOT EXISTS sys_brand (
   id INTEGER PRIMARY KEY AUTOINCREMENT, brand_code TEXT NOT NULL, brand_name TEXT NOT NULL, remark TEXT DEFAULT ''
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_brand_code ON sys_brand(brand_code);
+CREATE TABLE IF NOT EXISTS biz_product_group (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, group_name TEXT NOT NULL DEFAULT '', remark TEXT DEFAULT '',
+  creator TEXT DEFAULT '', created_at TEXT DEFAULT '', updated_at TEXT DEFAULT '',
+  deleted INTEGER DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_product_group_name ON biz_product_group(group_name) WHERE deleted=0;
+CREATE INDEX IF NOT EXISTS idx_product_group_deleted ON biz_product_group(deleted);
+CREATE TABLE IF NOT EXISTS biz_product_group_item (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, group_id INTEGER NOT NULL, product_id INTEGER NOT NULL,
+  sort_no INTEGER DEFAULT 0, creator TEXT DEFAULT '', created_at TEXT DEFAULT '',
+  deleted INTEGER DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_group_item_unique ON biz_product_group_item(group_id, product_id) WHERE deleted=0;
+CREATE INDEX IF NOT EXISTS idx_group_item_group ON biz_product_group_item(group_id);
+CREATE INDEX IF NOT EXISTS idx_group_item_product ON biz_product_group_item(product_id);
 """
 
 
@@ -3140,3 +3155,263 @@ def export_products(tenant_no, **filters):
             item["stock"], item["createdAt"],
         ])
     return {"headers": headers, "rows": rows}
+
+
+GROUP_NAME_MAX = 50
+GROUP_REMARK_MAX = 200
+
+
+def _group_count_sql():
+    return """(SELECT COUNT(*) FROM biz_product_group_item gi
+               JOIN biz_product p ON p.id=gi.product_id AND p.deleted=0
+               WHERE gi.group_id=g.id AND gi.deleted=0)"""
+
+
+def _group_camel(row, count=0):
+    return {
+        "id": row["id"], "name": row["group_name"], "remark": row["remark"] or "",
+        "productCount": int(count or 0),
+        "creator": row["creator"] or "", "createdAt": row["created_at"] or "",
+        "updatedAt": row["updated_at"] or "",
+    }
+
+
+def _check_group_name(conn, name, exclude_id=0):
+    row = conn.execute("SELECT id FROM biz_product_group WHERE deleted=0 AND group_name=? AND id<>?",
+                       (name, int(exclude_id or 0))).fetchone()
+    if row:
+        raise ValueError("模板名称已存在，请更换")
+
+
+def list_product_groups(tenant_no, keyword="", page=1, page_size=10):
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        where = ["g.deleted=0"]
+        args = []
+        kw = (keyword or "").strip()
+        if kw:
+            where.append("g.group_name LIKE ?")
+            args.append(f"%{kw}%")
+        where_sql = " AND ".join(where)
+        total = conn.execute(f"SELECT COUNT(*) c FROM biz_product_group g WHERE {where_sql}", args).fetchone()["c"]
+        page = max(int(page or 1), 1)
+        page_size = max(int(page_size or 10), 1)
+        rows = conn.execute(f"""SELECT g.*, {_group_count_sql()} AS product_count
+            FROM biz_product_group g WHERE {where_sql}
+            ORDER BY g.id DESC LIMIT ? OFFSET ?""", [*args, page_size, (page - 1) * page_size]).fetchall()
+        items = [_group_camel(r, r["product_count"]) for r in rows]
+        return {"items": items, "total": total, "page": page, "pageSize": page_size}
+    finally:
+        conn.close()
+
+
+def get_product_group(tenant_no, group_id):
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        row = conn.execute(f"""SELECT g.*, {_group_count_sql()} AS product_count
+            FROM biz_product_group g WHERE g.id=? AND g.deleted=0""", (int(group_id),)).fetchone()
+        if not row:
+            raise ValueError("模板不存在或已删除")
+        return _group_camel(row, row["product_count"])
+    finally:
+        conn.close()
+
+
+def _validate_group_payload(name, remark):
+    name = (name or "").strip()
+    remark = (remark or "").strip()
+    if not name:
+        raise ValueError("请填写模板名称")
+    if len(name) > GROUP_NAME_MAX:
+        raise ValueError(f"模板名称不能超过 {GROUP_NAME_MAX} 个字符")
+    if len(remark) > GROUP_REMARK_MAX:
+        raise ValueError(f"备注不能超过 {GROUP_REMARK_MAX} 个字符")
+    return name, remark
+
+
+def create_product_group(tenant_no, name, remark, username):
+    name, remark = _validate_group_payload(name, remark)
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        _check_group_name(conn, name)
+        ts = fmt(now_cn())
+        cur = conn.execute("""INSERT INTO biz_product_group(group_name,remark,creator,created_at,updated_at)
+            VALUES(?,?,?,?,?)""", (name, remark, username or "", ts, ts))
+        conn.commit()
+        return get_product_group(tenant_no, cur.lastrowid)
+    finally:
+        conn.close()
+
+
+def update_product_group(tenant_no, group_id, name, remark, username):
+    name, remark = _validate_group_payload(name, remark)
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        row = conn.execute("SELECT id FROM biz_product_group WHERE id=? AND deleted=0",
+                           (int(group_id),)).fetchone()
+        if not row:
+            raise ValueError("模板不存在或已删除")
+        _check_group_name(conn, name, exclude_id=group_id)
+        conn.execute("UPDATE biz_product_group SET group_name=?,remark=?,updated_at=? WHERE id=?",
+                     (name, remark, fmt(now_cn()), int(group_id)))
+        conn.commit()
+        return get_product_group(tenant_no, group_id)
+    finally:
+        conn.close()
+
+
+def delete_product_groups(tenant_no, ids, username=""):
+    id_list = sorted({int(i) for i in (ids or []) if str(i).strip().isdigit()})
+    if not id_list:
+        raise ValueError("请选择要删除的模板")
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        ph = ",".join("?" * len(id_list))
+        ts = fmt(now_cn())
+        cur = conn.execute(f"""UPDATE biz_product_group SET deleted=1,updated_at=?
+            WHERE id IN ({ph}) AND deleted=0""", [ts, *id_list])
+        conn.execute(f"""UPDATE biz_product_group_item SET deleted=1
+            WHERE group_id IN ({ph}) AND deleted=0""", id_list)
+        conn.commit()
+        return {"deleted": cur.rowcount, "ids": id_list}
+    finally:
+        conn.close()
+
+
+def list_group_products(tenant_no, group_id, keyword="", page=1, page_size=10):
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        g = conn.execute("SELECT id FROM biz_product_group WHERE id=? AND deleted=0",
+                         (int(group_id),)).fetchone()
+        if not g:
+            raise ValueError("模板不存在或已删除")
+        where = ["gi.group_id=?", "gi.deleted=0", "p.deleted=0"]
+        args = [int(group_id)]
+        kw = (keyword or "").strip()
+        if kw:
+            where.append("(p.name LIKE ? OR p.barcode LIKE ? OR p.code LIKE ? OR p.pinyin_code LIKE ?)")
+            args.extend([f"%{kw}%"] * 4)
+        where_sql = " AND ".join(where)
+        total = conn.execute(f"""SELECT COUNT(*) c FROM biz_product_group_item gi
+            JOIN biz_product p ON p.id=gi.product_id WHERE {where_sql}""", args).fetchone()["c"]
+        page = max(int(page or 1), 1)
+        page_size = max(int(page_size or 10), 1)
+        rows = conn.execute(f"""SELECT p.id,p.code,p.barcode,p.name,p.unit,p.spec_text,p.auto_code
+            FROM biz_product_group_item gi JOIN biz_product p ON p.id=gi.product_id
+            WHERE {where_sql} ORDER BY gi.sort_no ASC, gi.id ASC LIMIT ? OFFSET ?""",
+                            [*args, page_size, (page - 1) * page_size]).fetchall()
+        items = [{
+            "id": r["id"], "code": r["code"], "barcode": r["barcode"] or "",
+            "name": r["name"], "unit": r["unit"] or "", "specText": r["spec_text"] or "",
+            "autoCode": r["auto_code"] or "",
+        } for r in rows]
+        return {"items": items, "total": total, "page": page, "pageSize": page_size}
+    finally:
+        conn.close()
+
+
+def bind_group_products(tenant_no, group_id, product_ids, username=""):
+    ids = []
+    for i in product_ids or []:
+        try:
+            ids.append(int(i))
+        except (TypeError, ValueError):
+            continue
+    ids = sorted(set(ids))
+    if not ids:
+        raise ValueError("请选择要绑定的商品")
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        g = conn.execute("SELECT id FROM biz_product_group WHERE id=? AND deleted=0",
+                         (int(group_id),)).fetchone()
+        if not g:
+            raise ValueError("模板不存在或已删除")
+        ph = ",".join("?" * len(ids))
+        valid = {r["id"] for r in conn.execute(
+            f"SELECT id FROM biz_product WHERE id IN ({ph}) AND deleted=0", ids)}
+        invalid = [i for i in ids if i not in valid]
+        exist = {r["product_id"] for r in conn.execute(
+            f"""SELECT product_id FROM biz_product_group_item
+                WHERE group_id=? AND deleted=0 AND product_id IN ({ph})""", [int(group_id), *ids])}
+        to_add = [i for i in ids if i in valid and i not in exist]
+        ts = fmt(now_cn())
+        base_sort = conn.execute("""SELECT COALESCE(MAX(sort_no),0) m FROM biz_product_group_item
+            WHERE group_id=? AND deleted=0""", (int(group_id),)).fetchone()["m"]
+        for offset, pid in enumerate(to_add, start=1):
+            conn.execute("""INSERT INTO biz_product_group_item(group_id,product_id,sort_no,creator,created_at,deleted)
+                VALUES(?,?,?,?,?,0)""", (int(group_id), pid, base_sort + offset, username or "", ts))
+        conn.commit()
+        group = get_product_group(tenant_no, group_id)
+        return {"bound": len(to_add), "skipped": len(exist), "invalid": len(invalid),
+                "productCount": group["productCount"]}
+    finally:
+        conn.close()
+
+
+def unbind_group_products(tenant_no, group_id, product_ids):
+    ids = []
+    for i in product_ids or []:
+        try:
+            ids.append(int(i))
+        except (TypeError, ValueError):
+            continue
+    ids = sorted(set(ids))
+    if not ids:
+        raise ValueError("请选择要解除绑定的商品")
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        ph = ",".join("?" * len(ids))
+        cur = conn.execute(f"""UPDATE biz_product_group_item SET deleted=1
+            WHERE group_id=? AND deleted=0 AND product_id IN ({ph})""", [int(group_id), *ids])
+        conn.commit()
+        group = get_product_group(tenant_no, group_id)
+        return {"removed": cur.rowcount, "productCount": group["productCount"]}
+    finally:
+        conn.close()
+
+
+def import_group_products(tenant_no, group_id, barcodes, username=""):
+    codes = []
+    for b in barcodes or []:
+        c = str(b or "").strip()
+        if c:
+            codes.append(c)
+    if not codes:
+        raise ValueError("导入文件没有可用的商品条码")
+    conn = connect(tenant_db_path(tenant_no))
+    try:
+        g = conn.execute("SELECT id FROM biz_product_group WHERE id=? AND deleted=0",
+                         (int(group_id),)).fetchone()
+        if not g:
+            raise ValueError("模板不存在或已删除")
+        uniq = list(dict.fromkeys(codes))
+        ph = ",".join("?" * len(uniq))
+        found = {r["barcode"]: r["id"] for r in conn.execute(
+            f"SELECT id,barcode FROM biz_product WHERE barcode IN ({ph}) AND deleted=0", uniq)}
+        missing = [c for c in uniq if c not in found]
+        found_ids = sorted(set(found.values()))
+        exist = set()
+        if found_ids:
+            ph2 = ",".join("?" * len(found_ids))
+            exist = {r["product_id"] for r in conn.execute(
+                f"""SELECT product_id FROM biz_product_group_item
+                    WHERE group_id=? AND deleted=0 AND product_id IN ({ph2})""", [int(group_id), *found_ids])}
+        to_add = [i for i in found_ids if i not in exist]
+        ts = fmt(now_cn())
+        base_sort = conn.execute("""SELECT COALESCE(MAX(sort_no),0) m FROM biz_product_group_item
+            WHERE group_id=? AND deleted=0""", (int(group_id),)).fetchone()["m"]
+        for offset, pid in enumerate(to_add, start=1):
+            conn.execute("""INSERT INTO biz_product_group_item(group_id,product_id,sort_no,creator,created_at,deleted)
+                VALUES(?,?,?,?,?,0)""", (int(group_id), pid, base_sort + offset, username or "", ts))
+        conn.commit()
+        group = get_product_group(tenant_no, group_id)
+        skipped = len(codes) - len(missing) - len(to_add)
+        return {"bound": len(to_add), "skipped": max(skipped, 0),
+                "missing": missing, "productCount": group["productCount"]}
+    finally:
+        conn.close()
+
+
+def group_import_template_rows():
+    return {"headers": ["商品条码", "商品名称（仅供核对，可留空）"],
+            "rows": [["690133821142", "乌苏啤酒"]]}
