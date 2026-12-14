@@ -388,6 +388,200 @@ def handle(method, path, query, body, headers, ip):
                f"分类 #{category_id}", ip)
         return 200, {"ok": True, "id": category_id}
 
+    # ===== 新品申请 =====
+    if path == "/api/files/applies" or path.startswith("/api/files/applies/"):
+        files_match = re.match(r"^/api/files/applies/([A-Za-z0-9_-]+)/(\d+)/(.+)$", path)
+        if not files_match:
+            raise ApiError(404, "图片不存在")
+        if method != "GET":
+            raise ApiError(404, "接口不存在")
+        tenant_no, apply_id, filename = files_match.group(1), int(files_match.group(2)), files_match.group(3)
+        token = bearer(headers) or (query.get("token", [""])[0] or "")
+        payload = verify_token(token)
+        if not payload or payload.get("tno") != tenant_no or tenant_no == "platform":
+            raise ApiError(401, "登录已失效，请重新登录")
+        try:
+            content, content_type = db.apply_image_file(tenant_no, apply_id, filename)
+        except ValueError as e:
+            raise ApiError(404, str(e))
+        return 200, BinaryResponse(content, content_type, {"Cache-Control": "private, max-age=3600"})
+
+    if path == "/api/basedata/product-apply/list" and method == "GET":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:new-apply"):
+            raise ApiError(403, "当前角色无新品申请菜单权限")
+        store_ids = resolve_scope(payload, tenant_no, query.get("storeId", [""])[0])
+        if payload["role"] in ("HQ_OPERATOR", "PLATFORM_ADMIN") and not query.get("storeId", [""])[0]:
+            store_ids = None
+        try:
+            page = int(query.get("page", ["1"])[0] or 1)
+            page_size = int(query.get("pageSize", ["20"])[0] or 20)
+        except ValueError:
+            page, page_size = 1, 20
+        return 200, db.list_product_applies(
+            tenant_no,
+            keyword=(query.get("keyword", [""])[0] or "").strip(),
+            store_ids=store_ids,
+            status=query.get("status", [""])[0] or None,
+            start_time=query.get("startTime", [""])[0] or None,
+            end_time=query.get("endTime", [""])[0] or None,
+            page=page, page_size=page_size,
+            sort=query.get("sort", ["applyAt"])[0],
+            order=query.get("order", ["desc"])[0],
+        )
+
+    if path == "/api/basedata/product-apply/export" and method == "GET":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:new-apply"):
+            raise ApiError(403, "当前角色无新品申请菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:new-apply:export"):
+            raise ApiError(403, "按钮权限校验未通过：无导出新品申请权限")
+        store_ids = resolve_scope(payload, tenant_no, query.get("storeId", [""])[0])
+        if payload["role"] in ("HQ_OPERATOR", "PLATFORM_ADMIN") and not query.get("storeId", [""])[0]:
+            store_ids = None
+        data = db.export_product_applies(
+            tenant_no,
+            keyword=(query.get("keyword", [""])[0] or "").strip(),
+            store_ids=store_ids,
+            status=query.get("status", [""])[0] or None,
+            start_time=query.get("startTime", [""])[0] or None,
+            end_time=query.get("endTime", [""])[0] or None,
+            sort=query.get("sort", ["applyAt"])[0],
+            order=query.get("order", ["desc"])[0],
+        )
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(data["headers"])
+        writer.writerows(data["rows"])
+        content = ("\ufeff" + buf.getvalue()).encode("utf-8")
+        filename = f"product_applies_{db.now_cn().strftime('%Y%m%d')}.csv"
+        db.log(tenant_no, payload.get("tid", 0), payload.get("uid", 0), payload.get("name", ""),
+               "PRODUCT_APPLY_EXPORTED", f"导出 {len(data['rows'])} 条", ip)
+        return 200, BinaryResponse(content, "text/csv; charset=utf-8",
+                                   {"Content-Disposition": f'attachment; filename="{filename}"'})
+
+    if path == "/api/basedata/product-apply/barcode-check" and method == "GET":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:new-apply"):
+            raise ApiError(403, "当前角色无新品申请菜单权限")
+        try:
+            exclude_apply_id = int(query.get("excludeApplyId", ["0"])[0] or 0)
+        except ValueError:
+            exclude_apply_id = 0
+        return 200, db.check_apply_barcode(tenant_no, (query.get("barcode", [""])[0] or "").strip(), exclude_apply_id)
+
+    if path == "/api/basedata/product-apply/submit" and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:new-apply"):
+            raise ApiError(403, "当前角色无新品申请菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:new-apply:submit"):
+            raise ApiError(403, "按钮权限校验未通过：无提交权限")
+        data = json_body(body)
+        try:
+            return 200, db.submit_product_applies(tenant_no, data.get("ids") or [], payload.get("name", ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+
+    if path == "/api/basedata/product-apply/audit" and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:new-apply"):
+            raise ApiError(403, "当前角色无新品申请菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:new-apply:audit"):
+            raise ApiError(403, "按钮权限校验未通过：无审核权限")
+        data = json_body(body)
+        try:
+            return 200, db.audit_product_applies(tenant_no, data.get("ids") or [], payload.get("name", ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+
+    if path == "/api/basedata/product-apply/reject" and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:new-apply"):
+            raise ApiError(403, "当前角色无新品申请菜单权限")
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:new-apply:reject"):
+            raise ApiError(403, "按钮权限校验未通过：无驳回权限")
+        data = json_body(body)
+        try:
+            return 200, db.reject_product_applies(tenant_no, data.get("ids") or [], data.get("reason", ""),
+                                                  payload.get("name", ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+
+    apply_clone_match = re.match(r"^/api/basedata/product-apply/(\d+)/clone$", path)
+    if apply_clone_match and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:new-apply:add"):
+            raise ApiError(403, "按钮权限校验未通过：无复制权限")
+        store_map = {s["id"]: (s.get("store_name") or s.get("name") or "") for s in db.get_stores(tenant_no)}
+        sid = int(payload.get("store") or 0)
+        try:
+            return 200, db.clone_product_apply(tenant_no, int(apply_clone_match.group(1)),
+                                               payload.get("name", ""), sid, store_map.get(sid, ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+
+    apply_match = re.match(r"^/api/basedata/product-apply/(\d+)$", path)
+    if apply_match and method == "GET":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_menu_access(tenant_no, payload["role"], "basedata:product:new-apply"):
+            raise ApiError(403, "当前角色无新品申请菜单权限")
+        detail = db.get_product_apply(tenant_no, int(apply_match.group(1)))
+        if payload["role"] not in ("HQ_OPERATOR", "PLATFORM_ADMIN") and detail.get("storeId") != int(payload.get("store") or 0):
+            raise ApiError(403, "数据权限拦截：仅可查看本门店申请")
+        return 200, detail
+
+    if apply_match and method == "PUT":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:new-apply:add"):
+            raise ApiError(403, "按钮权限校验未通过：无编辑权限")
+        data = json_body(body)
+        detail = db.get_product_apply(tenant_no, int(apply_match.group(1)))
+        if payload["role"] not in ("HQ_OPERATOR", "PLATFORM_ADMIN") and detail.get("storeId") != int(payload.get("store") or 0):
+            raise ApiError(403, "数据权限拦截：仅可编辑本门店申请")
+        try:
+            return 200, db.update_product_apply(tenant_no, int(apply_match.group(1)), data,
+                                                payload.get("name", ""), submit=bool(data.get("submit")))
+        except db.OptimisticLockError:
+            raise ApiError(409, "申请已被他人修改，请刷新后重试")
+        except ValueError as e:
+            raise ApiError(400, str(e))
+
+    if apply_match and method == "DELETE":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:new-apply:delete"):
+            raise ApiError(403, "按钮权限校验未通过：无删除权限")
+        detail = db.get_product_apply(tenant_no, int(apply_match.group(1)))
+        if payload["role"] not in ("HQ_OPERATOR", "PLATFORM_ADMIN") and detail.get("storeId") != int(payload.get("store") or 0):
+            raise ApiError(403, "数据权限拦截：仅可删除本门店申请")
+        try:
+            return 200, db.delete_product_apply(tenant_no, int(apply_match.group(1)), payload.get("name", ""))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+
+    if path == "/api/basedata/product-apply" and method == "POST":
+        payload, tenant = tenant_ctx(headers)
+        tenant_no = tenant["tenant_no"]
+        if not db.role_has_button(tenant_no, payload["role"], "basedata:product:new-apply:add"):
+            raise ApiError(403, "按钮权限校验未通过：无新增权限")
+        data = json_body(body)
+        store_map = {s["id"]: (s.get("store_name") or s.get("name") or "") for s in db.get_stores(tenant_no)}
+        sid = int(payload.get("store") or 0)
+        try:
+            return 200, db.create_product_apply(tenant_no, data, payload.get("name", ""), sid,
+                                                store_map.get(sid, ""), submit=bool(data.get("submit")))
+        except ValueError as e:
+            raise ApiError(400, str(e))
+
     # ===== 商品管理 =====
     if path == "/api/files/products" or path.startswith("/api/files/products/"):
         files_match = re.match(r"^/api/files/products/([A-Za-z0-9_-]+)/(\d+)/(.+)$", path)
